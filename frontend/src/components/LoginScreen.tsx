@@ -47,12 +47,12 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
   const [password, setPassword] = useState("");
   const [error,    setError]    = useState("");
   const [loading,  setLoading]  = useState(false);
-  const [providers, setProviders] = useState({ google: true, microsoft: false });
+  const [providers, setProviders] = useState({ google: true, microsoft: false, password: true });
 
   useEffect(() => {
     fetch(`${apiBase}/auth/providers`, { credentials: "include" })
       .then(r => (r.ok ? r.json() : null))
-      .then(d => { if (d) setProviders({ google: !!d.google, microsoft: !!d.microsoft }); })
+      .then(d => { if (d) setProviders({ google: !!d.google, microsoft: !!d.microsoft, password: d.password !== false }); })
       .catch(() => {});
   }, [apiBase]);
 
@@ -120,40 +120,44 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
           </a>
         )}
 
-        <div style={{ height: 10 }} />
+        {providers.password && (
+          <>
+            {(providers.google || providers.microsoft) && <div style={{ height: 10 }} />}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
-          <div style={{ flex: 1, height: 1, background: "var(--wa-border)" }} />
-          <span style={{ fontSize: 11, color: "var(--wa-text-muted)" }}>or</span>
-          <div style={{ flex: 1, height: 1, background: "var(--wa-border)" }} />
-        </div>
+          {(providers.google || providers.microsoft) && <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
+            <div style={{ flex: 1, height: 1, background: "var(--wa-border)" }} />
+            <span style={{ fontSize: 11, color: "var(--wa-text-muted)" }}>or</span>
+            <div style={{ flex: 1, height: 1, background: "var(--wa-border)" }} />
+          </div>}
 
-        <form onSubmit={handleSubmit}>
-          <input
-            type="email" placeholder="Email" value={email} required autoComplete="email"
-            onChange={e => setEmail(e.target.value)}
-            style={inputStyle}
-          />
-          <input
-            type="password" placeholder="Password" value={password} required autoComplete="current-password"
-            onChange={e => setPassword(e.target.value)}
-            style={{ ...inputStyle, marginTop: 10 }}
-          />
-          {error && (
-            <p style={{ fontSize: 12, color: "#f87171", margin: "8px 0 0" }}>{error}</p>
-          )}
-          <button
-            type="submit" disabled={loading}
-            style={{
-              width: "100%", padding: "10px 0", marginTop: 16, borderRadius: 8,
-              background: "var(--wa-accent)", border: "none",
-              color: "#fff", fontSize: 13, fontWeight: 600,
-              cursor: loading ? "not-allowed" : "pointer", opacity: loading ? 0.7 : 1,
-            }}
-          >
-            {loading ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
+          <form onSubmit={handleSubmit}>
+            <input
+              type="email" placeholder="Email" value={email} required autoComplete="email"
+              onChange={e => setEmail(e.target.value)}
+              style={inputStyle}
+            />
+            <input
+              type="password" placeholder="Password" value={password} required autoComplete="current-password"
+              onChange={e => setPassword(e.target.value)}
+              style={{ ...inputStyle, marginTop: 10 }}
+            />
+            {error && (
+              <p style={{ fontSize: 12, color: "#f87171", margin: "8px 0 0" }}>{error}</p>
+            )}
+            <button
+              type="submit" disabled={loading}
+              style={{
+                width: "100%", padding: "10px 0", marginTop: 16, borderRadius: 8,
+                background: "var(--wa-accent)", border: "none",
+                color: "#fff", fontSize: 13, fontWeight: 600,
+                cursor: loading ? "not-allowed" : "pointer", opacity: loading ? 0.7 : 1,
+              }}
+            >
+              {loading ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+          </>
+        )}
 
         <div style={{
           display: "flex", alignItems: "center", justifyContent: "center", gap: 7,

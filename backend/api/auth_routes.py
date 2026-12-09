@@ -2,7 +2,7 @@
 api/auth_routes.py — Google + Microsoft OAuth2 login/callback/me/logout endpoints.
 
 Flow:
-  GET /api/auth/providers       → {"google": bool, "microsoft": bool}
+  GET /api/auth/providers       → {"google": bool, "microsoft": bool, "password": bool}
   GET /api/auth/login           → redirect to Google OAuth consent page
   GET /api/auth/microsoft/login → redirect to Microsoft (Entra ID) sign-in page
   GET /api/auth/callback        → exchange code (Google or Microsoft, chosen by
@@ -78,13 +78,42 @@ def _redirect_uri(request: Request) -> str:
     return f"{proto}://{host}/api/auth/callback"
 
 
+# ── Which login methods are shown/allowed ─────────────────────────
+#   LOGIN_METHODS — comma-separated list of: google, microsoft, password
+#   e.g. "microsoft" shows only the Microsoft button. Unset = all three.
+def _methods() -> set[str]:
+    raw = os.getenv("LOGIN_METHODS", "").strip().lower()
+    if not raw:
+        return {"google", "microsoft", "password"}
+    return {m.strip() for m in raw.split(",") if m.strip()}
+
+
+def _require(method: str) -> None:
+    if method not in _methods():
+        raise HTTPException(status_code=403, detail=f"{method.title()} login is disabled")
+
+
+def _log_login(email: str, name: str, method: str) -> None:
+    try:
+        from utils.logger import log_event
+        log_event(email, "login", f"{name} ({method})" if name else method)
+    except Exception:
+        pass
+
+
 @router.get("/providers")
 def providers():
-    return {"google": bool(get_google_creds()), "microsoft": bool(_ms_config())}
+    m = _methods()
+    return {
+        "google":    "google" in m and bool(get_google_creds()),
+        "microsoft": "microsoft" in m and bool(_ms_config()),
+        "password":  "password" in m,
+    }
 
 
 @router.get("/microsoft/login")
 def microsoft_login(request: Request):
+    _require("microsoft")
     ms = _ms_config()
     if not ms:
         raise HTTPException(status_code=503, detail="Microsoft login not configured")
@@ -143,6 +172,7 @@ def _jwt_claims(id_token: str) -> dict:
 
 @router.get("/login")
 def login(request: Request):
+    _require("google")
     creds = get_google_creds()
     if not creds:
         raise HTTPException(status_code=503, detail="Google OAuth not configured")
@@ -194,9 +224,11 @@ def callback(
 
     if state.startswith(_MS_STATE_PREFIX):
         provider = "Microsoft"
+        _require("microsoft")
         email, name = _microsoft_userinfo(request, code)
     else:
         provider = "Google"
+        _require("google")
         email, name = _google_userinfo(request, code)
 
     if not email:
@@ -206,12 +238,7 @@ def callback(
         raise HTTPException(status_code=403, detail=f"Access denied for {email}")
 
     session_token = create_session(email)
-
-    try:
-        from utils.logger import log_event
-        log_event(email, "login", name)
-    except Exception:
-        pass
+    _log_login(email, name, provider)
 
     response = RedirectResponse("/", status_code=302)
     response.set_cookie(
@@ -240,6 +267,7 @@ class _PasswordLoginBody(BaseModel):
 
 @router.post("/password-login")
 def password_login(body: _PasswordLoginBody):
+    _require("password")
     from utils.guest_config import get_password_users
     users = get_password_users()
     email = body.email.strip().lower()
@@ -247,6 +275,7 @@ def password_login(body: _PasswordLoginBody):
     if not stored or stored != body.password:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     session_token = create_session(email)
+    _log_login(email, "", "password")
     response = JSONResponse({"ok": True})
     response.set_cookie(SESSION_COOKIE, session_token, httponly=True, samesite="lax", max_age=30 * 86400, path="/")
     return response
