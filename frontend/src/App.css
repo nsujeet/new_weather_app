@@ -475,3 +475,7 @@
 .wa-details > summary::before { content: "▸"; display: inline-block; margin-right: 8px; transition: transform 0.15s; }
 .wa-details[open] > summary::before { transform: rotate(90deg); }
 .wa-details-body { padding: 4px 18px 18px; }
+
+.wa-linkbtn { background: none; border: 0; padding: 0; font-size: 12px; color: #4ade80; cursor: pointer; }
+.wa-linkbtn:hover { text-decoration: underline; }
+.wa-table-sm { margin-top: 8px; max-width: 520px; font-size: 12px; }

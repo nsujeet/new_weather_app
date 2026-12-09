@@ -53,10 +53,40 @@ function SiteDoneCard() {
           🌐 ERA5 unavailable: {omError}
         </div>
       )}
-      {omResult && (
-        <div className="text-xs px-3 py-1 text-green-500">
-          🌐 ERA5 ready
-        </div>
+      {omResult && <Era5Summary />}
+    </div>
+  );
+}
+
+function Era5Summary() {
+  const { omResult, units } = useStore();
+  const [open, setOpen] = useState(false);
+  if (!omResult) return null;
+  const u = units === "C" ? "C" : "F";
+  const cols = [["DB", "Dry bulb"], ["WB", "Wet bulb"], ["MCWB", "Coinc. WB"], ["MCDB", "Coinc. DB"]] as const;
+  const rows = omResult.stats.filter((r) => [0.4, 1, 2].includes(Number(r["%"])));
+  return (
+    <div className="px-3 py-1">
+      <button type="button" className="wa-linkbtn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        🌐 ERA5 ready · {open ? "hide" : "view design values"} {open ? "▴" : "▾"}
+      </button>
+      {open && (
+        <table className="wa-table wa-table-sm">
+          <thead>
+            <tr><th>ERA5</th>{cols.map(([, l]) => <th key={l}>{l} (°{u})</th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={String(r["%"])}>
+                <td>{r["%"]}%</td>
+                {cols.map(([k]) => {
+                  const v = (r as unknown as Record<string, number | null>)[`${k}_${u}`];
+                  return <td key={k}>{v == null ? "—" : Number(v).toFixed(1)}</td>;
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   );
