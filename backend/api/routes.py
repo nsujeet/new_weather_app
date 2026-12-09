@@ -438,7 +438,8 @@ def _score_filters_sync(token: str, exclude_quality_codes: list) -> dict:
 
     df3, clean_qa = clean_and_shift(merged_df, delta_time=0, exclude_quality_codes=exclude)
 
-    min_year = min(stored["years"])
+    # score_filters treats min_year as an exclusive bound
+    min_year = min(stored["years"]) - 1
     max_year = max(stored["years"])
     filter_results, best_key = score_filters(df3, min_year=min_year, max_year=max_year)
 
@@ -617,8 +618,13 @@ def _process_sync(req: "ProcessRequest", token: str, request: "Request | None"):
     meta, meta_qa = extract_metadata(merged_df, req.lat, req.lon)
     df3, clean_qa = clean_and_shift(merged_df, delta_time=meta.delta_time, exclude_quality_codes=exclude)
 
-    min_year = min(req.years) if req.years else int(min(stored["years"]))
-    max_year = max(req.years) if req.years else int(max(stored["years"]))
+    # Selected years are inclusive at both ends. The filters treat min_year as an
+    # exclusive bound, and process() ends its window the year *before* end_year,
+    # so shift both bounds out by one to keep the first and last selected year.
+    first_year = min(req.years) if req.years else int(min(stored["years"]))
+    last_year  = max(req.years) if req.years else int(max(stored["years"]))
+    min_year = first_year - 1
+    max_year = last_year
 
     filter_key = req.filter_type or stored.get("_filter_best")
     if not filter_key:
@@ -637,7 +643,7 @@ def _process_sync(req: "ProcessRequest", token: str, request: "Request | None"):
 
     req = req.model_copy(update={"filter_type": filter_key})
 
-    end_year = max(req.years) if req.years else 2025
+    end_year = last_year + 1
     proc = run_process(
         df6, end_year=end_year,
         clip_lower_f=req.clip_lower_f, clip_upper_f=req.clip_upper_f,
@@ -1041,7 +1047,7 @@ def _openmeteo_sync(lat: float, lon: float, year_start: int, year_end: int, unit
         ele_m = om_ele_m or get_elevation_m(lat, lon) or 0.0
         pressure_psi = calc_pressure_psi(ele_m)
         proc, psychro, dc, wr = run_om_pipeline(
-            om_df=raw, end_year=year_end, pressure_psi=pressure_psi,
+            om_df=raw, end_year=year_end + 1, pressure_psi=pressure_psi,  # window ends Dec 31 of year_end
         )
     except Exception as e:
         return {"_error": f"Pipeline error: {e}\n{_tb.format_exc()}", "_status": 500}
