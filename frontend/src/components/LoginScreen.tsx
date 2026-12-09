@@ -81,8 +81,8 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
   };
 
   return (
-    <div className="wa-aurora" style={{ height: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
-      <div className="wa-login-card" style={{ width: 360, padding: "40px 36px", borderRadius: 16 }}>
+    <div style={{ height: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--wa-bg)" }}>
+      <div style={{ width: 360, padding: "40px 36px", background: "var(--wa-surface)", border: "1px solid var(--wa-border)", borderRadius: 12 }}>
 
         <img
           src={aeLogo} alt="Application Engineering Department" width={64} height={64}
