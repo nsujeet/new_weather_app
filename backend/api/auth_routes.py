@@ -79,13 +79,27 @@ def _redirect_uri(request: Request) -> str:
 
 
 # ── Which login methods are shown/allowed ─────────────────────────
-#   LOGIN_METHODS — comma-separated list of: google, microsoft, password
-#   e.g. "microsoft" shows only the Microsoft button. Unset = all three.
+# 1. Google Sheet "Settings" tab (USERS_SHEET_ID): rows "google",
+#    "microsoft", "password" with ON/OFF. Changes apply within ~1 minute.
+# 2. Otherwise LOGIN_METHODS env var: comma-separated, e.g. "microsoft".
+# 3. Otherwise all three are on.
+# If every method ends up off, all are turned back on so nobody is locked out.
+_ALL_METHODS = ("google", "microsoft", "password")
+
+
 def _methods() -> set[str]:
     raw = os.getenv("LOGIN_METHODS", "").strip().lower()
-    if not raw:
-        return {"google", "microsoft", "password"}
-    return {m.strip() for m in raw.split(",") if m.strip()}
+    env = {m.strip() for m in raw.split(",") if m.strip()} if raw else set(_ALL_METHODS)
+    try:
+        from utils.guest_config import setting_flag
+    except Exception:
+        setting_flag = lambda _name: None  # noqa: E731
+    enabled = set()
+    for m in _ALL_METHODS:
+        flag = setting_flag(m)
+        if flag is True or (flag is None and m in env):
+            enabled.add(m)
+    return enabled or set(_ALL_METHODS)
 
 
 def _require(method: str) -> None:
