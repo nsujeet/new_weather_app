@@ -671,6 +671,7 @@ def _process_sync(req: "ProcessRequest", token: str, request: "Request | None"):
     winter_gz   = _gz(proc.df_winterization.reset_index().to_json(orient="records", date_format="iso"))
     n_rows      = len(psychro.hourly_dataframe)
     proc_qa     = proc.qa
+    data_story  = proc.data_story
     psychro_qa  = psychro.qa
     meta_out = {
         "station_name":      meta.station_name,
@@ -736,7 +737,7 @@ def _process_sync(req: "ProcessRequest", token: str, request: "Request | None"):
         "design_conditions":dc_out,
         "psychro_qa":       psychro_qa,
         "processing_qa":    proc_qa,
-        "data_story":       proc.data_story,
+        "data_story":       data_story,
         "winterization":    wr_out,
     }
 
