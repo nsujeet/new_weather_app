@@ -79,17 +79,28 @@ def _redirect_uri(request: Request) -> str:
 
 
 # ── Which login methods are shown/allowed ─────────────────────────
+# Default: Microsoft only. Google and email/password appear only when turned on.
 # 1. Google Sheet "Settings" tab (USERS_SHEET_ID): rows "google",
 #    "microsoft", "password" with ON/OFF. Changes apply within ~1 minute.
-# 2. Otherwise LOGIN_METHODS env var: comma-separated, e.g. "microsoft".
-# 3. Otherwise all three are on.
-# If every method ends up off, all are turned back on so nobody is locked out.
+# 2. Otherwise LOGIN_METHODS env var: comma-separated, e.g. "microsoft,google".
+# 3. Otherwise Microsoft only.
+# If that leaves no usable method (e.g. Microsoft is off or not configured),
+# every configured method is turned back on so nobody is locked out.
 _ALL_METHODS = ("google", "microsoft", "password")
+_DEFAULT_METHODS = {"microsoft"}
+
+
+def _configured(m: str) -> bool:
+    if m == "google":
+        return bool(get_google_creds())
+    if m == "microsoft":
+        return bool(_ms_config())
+    return True
 
 
 def _methods() -> set[str]:
     raw = os.getenv("LOGIN_METHODS", "").strip().lower()
-    env = {m.strip() for m in raw.split(",") if m.strip()} if raw else set(_ALL_METHODS)
+    env = {m.strip() for m in raw.split(",") if m.strip()} if raw else set(_DEFAULT_METHODS)
     try:
         from utils.guest_config import setting_flag
     except Exception:
@@ -99,7 +110,8 @@ def _methods() -> set[str]:
         flag = setting_flag(m)
         if flag is True or (flag is None and m in env):
             enabled.add(m)
-    return enabled or set(_ALL_METHODS)
+    usable = {m for m in enabled if _configured(m)}
+    return usable or {m for m in _ALL_METHODS if _configured(m)}
 
 
 def _require(method: str) -> None:
@@ -119,8 +131,8 @@ def _log_login(email: str, name: str, method: str) -> None:
 def providers():
     m = _methods()
     return {
-        "google":    "google" in m and bool(get_google_creds()),
-        "microsoft": "microsoft" in m and bool(_ms_config()),
+        "google":    "google" in m,
+        "microsoft": "microsoft" in m,
         "password":  "password" in m,
     }
 

@@ -39,6 +39,7 @@ const oauthButtonStyle: React.CSSProperties = {
 
 type Providers = { google: boolean; microsoft: boolean; password: boolean };
 const PROVIDERS_KEY = "wa.loginProviders";
+const DEFAULT_PROVIDERS: Providers = { google: false, microsoft: true, password: false };
 
 // Which sign-in buttons to show. Fetched once, as early as possible (App calls
 // prefetchProviders before it even knows whether you're logged in), and
@@ -77,15 +78,17 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
   const [password, setPassword] = useState("");
   const [error,    setError]    = useState("");
   const [loading,  setLoading]  = useState(false);
-  // null = not known yet: show no buttons rather than guess and show the wrong one
-  const [providers, setProviders] = useState<Providers | null>(rememberedProviders);
+  // Microsoft only until told otherwise (the server's default too). Google and
+  // email/password are only added once the server says they're turned on, so a
+  // button never appears and then vanishes.
+  const [providers, setProviders] = useState<Providers | null>(() => rememberedProviders() ?? DEFAULT_PROVIDERS);
 
   useEffect(() => {
     let live = true;
     prefetchProviders(apiBase).then((p) => {
       if (!live) return;
-      // If the server can't be reached, fall back to showing everything.
-      setProviders(p ?? rememberedProviders() ?? { google: true, microsoft: true, password: true });
+      if (p) setProviders(p);
+
     });
     return () => { live = false; };
   }, [apiBase]);
