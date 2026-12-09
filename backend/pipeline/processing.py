@@ -47,6 +47,8 @@ class ProcessingResult:
 
     # replacement log
     replacement_log: list = field(default_factory=list)
+    # structured view of every data change, for the frontend
+    data_story: dict = field(default_factory=dict)
     total_filled:    dict = field(default_factory=dict)
 
     # window bounds
@@ -93,21 +95,26 @@ def process(
     dew_upper = clip_upper_dew_f if clip_upper_dew_f is not None else clip_upper_f
 
     # ── Step 1: Outlier clip + set index ──────────────────────
+    raw_tmp = int(pd.to_numeric(df6["TMP_F"], errors="coerce").notna().sum())
+    raw_dew = int(pd.to_numeric(df6["DEW_F"], errors="coerce").notna().sum())
     df_original, count_orig, max_orig = _clip_and_index(
         df6, clip_lower_f, clip_upper_f, dew_lower, dew_upper
     )
     result.missing_original = _missing_pct(count_orig, max_orig)
     rows_original = len(df_original)
+    clipped_tmp = raw_tmp - int(df_original["TMP_F"].notna().sum())
+    clipped_dew = raw_dew - int(df_original["DEW_F"].notna().sum())
 
     # ── Step 2: Resample to hourly ────────────────────────────
     df_resample, count_res, max_res = _resample(df_original)
     result.missing_resample = _missing_pct(count_res, max_res)
     rows_resample = len(df_resample)
+    freeze_hrs    = int(df_resample.attrs.get("freeze_hrs", 0))
     del df_original; _gc.collect()          # no longer needed after resample
 
     # ── Step 3: Donor replacement ─────────────────────────────
     missing_pct_resample = _missing_pct(count_res, max_res)
-    df_replacement, log, filled = _donor_replacement(
+    df_replacement, log, filled, events = _donor_replacement(
         df_resample, missing_pct_resample
     )
     result.replacement_log = log
@@ -139,6 +146,12 @@ def process(
     count_interp = _count_hrs(result.df_interpolated)
     max_interp   = _max_hrs(result.df_interpolated)
     result.missing_interpolation = _missing_pct(count_interp, max_interp)
+
+    result.data_story = _build_data_story(
+        count_res, count_repl, count_interp, max_interp, events,
+        start_10, end_date,
+        clipped_tmp=clipped_tmp, clipped_dew=clipped_dew, freeze_hrs=freeze_hrs,
+    )
 
     # ── Arrays for psychrometrics (notebook names) ─────────────
     result.hourly_temperature_2m = (
@@ -248,6 +261,7 @@ def _resample(
         )
     )
     df_resample.loc[mask_freeze, ["TMP_F", "DEW_F"]] = np.nan
+    df_resample.attrs["freeze_hrs"] = int(mask_freeze.sum())
 
     count = _count_hrs(df_resample)
     maxh  = _max_hrs(df_resample)
@@ -270,7 +284,8 @@ def _donor_replacement(
 
     Mirrors the replacement logic in notebook Cell 23 exactly.
 
-    Returns (df_replacement, replacement_log, total_filled)
+    Returns (df_replacement, replacement_log, total_filled, events)
+    events: one dict per month that needed filling (filled or no donor found).
     """
     if columns is None:
         columns = ["TMP_F", "DEW_F"]
@@ -279,6 +294,7 @@ def _donor_replacement(
 
     df_replacement  = df_resample.copy()
     replacement_log = []
+    events          = []
     total_filled    = {col: 0 for col in columns}
     missing_pct     = missing_pct_in.copy()
 
@@ -341,6 +357,8 @@ def _donor_replacement(
             if donor_year is None:
                 replacement_log.append(
                     f"[{year}-{month:02d}] No suitable donor found.")
+                events.append({"year": year, "month": month, "status": "no_donor",
+                               "missing_pct": round(target_miss, 1)})
                 continue
 
             # pull donor block
@@ -374,6 +392,14 @@ def _donor_replacement(
             for col in columns:
                 total_filled[col] += int(filled_counts[col])
 
+            events.append({
+                "year": year, "month": month,
+                "status": "filled" if filled_counts.sum() > 0 else "no_match",
+                "donor_year": int(donor_year),
+                "filled": {col: int(filled_counts[col]) for col in columns},
+                "missing_pct": round(target_miss, 1),
+                "donor_missing_pct": round(float(month_row[donor_year]), 1),
+            })
             if filled_counts.sum() > 0:
                 cs = ", ".join(
                     f"{col}:{filled_counts[col]}" for col in columns)
@@ -386,7 +412,53 @@ def _donor_replacement(
                     f"[{year}-{month:02d}] Donor {donor_year}: "
                     f"no matching hours to fill.")
 
-    return df_replacement, replacement_log, total_filled
+    return df_replacement, replacement_log, total_filled, events
+
+
+def _build_data_story(count_res, count_repl, count_interp, max_interp, events,
+                      start, end, *, clipped_tmp, clipped_dew, freeze_hrs) -> dict:
+    """Per month (inside the design window): how many dry-bulb hours were measured,
+    filled from a donor year, interpolated, or are still missing."""
+    donor_by_cell = {(e["year"], e["month"]): e for e in events}
+
+    def cnt(tbl, m, y):
+        try:
+            return int(tbl.at[m, y])
+        except (KeyError, ValueError):
+            return 0
+
+    cells = []
+    totals = {"hours": 0, "measured": 0, "donor": 0, "interpolated": 0, "missing": 0}
+    for y in sorted(int(c) for c in max_interp.columns):
+        for m in range(1, 13):
+            total = cnt(max_interp, m, y)
+            if total == 0:
+                continue
+            measured = min(cnt(count_res, m, y), total)
+            after_donor = min(cnt(count_repl, m, y), total)
+            final = min(cnt(count_interp, m, y), total)
+            donor = max(after_donor - measured, 0)
+            interp = max(final - after_donor, 0)
+            missing = max(total - final, 0)
+            ev = donor_by_cell.get((y, m))
+            cells.append({
+                "year": y, "month": m, "hours": total,
+                "measured": measured, "donor": donor, "interpolated": interp, "missing": missing,
+                "donor_year": ev.get("donor_year") if ev and donor else None,
+                "no_donor": bool(ev and ev["status"] == "no_donor"),
+            })
+            for k, v in (("hours", total), ("measured", measured), ("donor", donor),
+                         ("interpolated", interp), ("missing", missing)):
+                totals[k] += v
+
+    return {
+        "window": [str(start.date()), str(end.date())],
+        "totals": totals,
+        "cells": cells,
+        "removed": {"clipped_tmp": int(clipped_tmp), "clipped_dew": int(clipped_dew),
+                    "sensor_freeze_hours": int(freeze_hrs)},
+        "events": [e for e in events if start.year <= e["year"] <= end.year],
+    }
 
 
 # ─────────────────────────────────────────────────────────────

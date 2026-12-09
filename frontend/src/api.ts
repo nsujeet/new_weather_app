@@ -49,6 +49,22 @@ export interface DesignConditions {
   [key: string]: unknown;
 }
 
+export interface DataStoryCell {
+  year: number; month: number; hours: number;
+  measured: number; donor: number; interpolated: number; missing: number;
+  donor_year: number | null; no_donor: boolean;
+}
+
+export interface DataStory {
+  window: [string, string];
+  totals: { hours: number; measured: number; donor: number; interpolated: number; missing: number };
+  cells: DataStoryCell[];
+  removed: { clipped_tmp: number; clipped_dew: number; sensor_freeze_hours: number };
+  events: { year: number; month: number; status: "filled" | "no_donor" | "no_match";
+            donor_year?: number; filled?: Record<string, number>;
+            missing_pct: number; donor_missing_pct?: number }[];
+}
+
 export interface ProcessResult {
   result_token: string;
   filter_used: string;
@@ -70,6 +86,7 @@ export interface ProcessResult {
     metrics: Record<string, number>;
     messages: string[];
   };
+  data_story?: DataStory;
   processing_qa?: {
     status: "pass" | "warn";
     metrics: {

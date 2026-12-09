@@ -736,6 +736,7 @@ def _process_sync(req: "ProcessRequest", token: str, request: "Request | None"):
         "design_conditions":dc_out,
         "psychro_qa":       psychro_qa,
         "processing_qa":    proc_qa,
+        "data_story":       proc.data_story,
         "winterization":    wr_out,
     }
 

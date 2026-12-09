@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./App.css";
 import { useStore, useResultsStale } from "./store";
 import type { AppState } from "./store";
@@ -260,6 +260,16 @@ export default function App() {
 
   const stageIdx = STAGES.indexOf(stage);
 
+  // Bring the step that just opened into view (browser smooth scroll; instant if
+  // the user prefers reduced motion). Skipped on first load.
+  const activeRef = useRef<HTMLDivElement>(null);
+  const firstStage = useRef(true);
+  useEffect(() => {
+    if (firstStage.current) { firstStage.current = false; return; }
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    activeRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, [stage]);
+
   // A step shows as a done card when it has data AND is not the currently active stage.
   // This preserves subsequent steps when the user navigates backward.
   const hasData: Record<StageName, boolean> = {
@@ -351,7 +361,7 @@ export default function App() {
             {STAGES.map((s) => {
               if (s === stage) {
                 return (
-                  <Fragment key={s}>
+                  <div key={s} ref={activeRef} className="wa-stage-enter">
                     {stageIdx > 0 && (
                       <div className="wa-stage-divider">{STAGE_LABELS[s] ?? ""}</div>
                     )}
@@ -362,11 +372,11 @@ export default function App() {
                     {s === "fetch"   && <FetchStage />}
                     {s === "filter"  && <FilterStage />}
                     {s === "results" && <ResultsStage />}
-                  </Fragment>
+                  </div>
                 );
               }
               if (!hasData[s]) return null;
-              return <Fragment key={s}>{doneCard[s] ?? null}</Fragment>;
+              return <div key={s} className="wa-stage-enter">{doneCard[s] ?? null}</div>;
             })}
           </div>
         </div>

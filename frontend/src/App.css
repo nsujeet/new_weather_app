@@ -364,3 +364,114 @@
   .wa-chat { display: none; }
   input, textarea, select { font-size: 16px !important; }
 }
+
+/* ════════════════════════════════════════════════════════════════
+   Calm, precise layout: neutral surfaces, one accent, numbers first.
+   ════════════════════════════════════════════════════════════════ */
+
+:root {
+  --wa-data-measured: #3a4058;   /* measured data: neutral */
+  --wa-data-donor:    #d69e2e;   /* filled from another year */
+  --wa-data-interp:   #4f8ef7;   /* interpolated */
+  --wa-data-missing:  #e05d5d;   /* still missing */
+}
+
+.wa-canvas, .wa-canvas table { font-variant-numeric: tabular-nums; }
+
+/* Step entry: short fade + rise when a step opens */
+@keyframes wa-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.wa-stage-enter { animation: wa-enter 0.22s ease-out both; scroll-margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) { .wa-stage-enter { animation: none; } }
+
+.wa-muted  { color: var(--wa-text-dim); }
+.wa-strong { color: var(--wa-text); font-weight: 600; }
+
+/* Sections: open layout separated by hairlines, not boxes */
+.wa-section {
+  padding: 22px 24px 24px;
+  margin-bottom: 14px;
+  background: var(--wa-surface);
+  border: 1px solid var(--wa-border);
+  border-radius: 14px;
+}
+.wa-section-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  margin-bottom: 10px; flex-wrap: wrap;
+}
+.wa-section-head h2 { font-size: 15px; font-weight: 650; color: var(--wa-text); margin: 0 0 2px; letter-spacing: -0.01em; }
+.wa-section-head .wa-muted { font-size: 12px; }
+.wa-lede { font-size: 13px; color: var(--wa-text-dim); margin: 4px 0 14px; max-width: 70ch; }
+.wa-lede strong { color: var(--wa-text); font-weight: 600; }
+.wa-subhead { font-size: 12px; font-weight: 600; color: var(--wa-text); margin-bottom: 8px; }
+
+/* Segmented control */
+.wa-seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--wa-bg); border: 1px solid var(--wa-border); border-radius: 9px; }
+.wa-seg button {
+  font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 6px;
+  border: 0; background: transparent; color: var(--wa-text-dim); cursor: pointer; transition: background 0.15s, color 0.15s;
+}
+.wa-seg button:hover { color: var(--wa-text); }
+.wa-seg button.is-on { background: var(--wa-surface-2); color: var(--wa-text); box-shadow: 0 0 0 1px var(--wa-border-2); }
+
+/* Hero design values */
+.wa-hero { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--wa-border); }
+@media (max-width: 760px) { .wa-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.wa-hero-item { padding: 16px 16px 10px 0; border-radius: 8px; }
+.wa-hero-item + .wa-hero-item { padding-left: 18px; border-left: 1px solid var(--wa-border); border-radius: 0; }
+.wa-hero-label { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--wa-text-dim); }
+.wa-hero-value {
+  font: inherit; background: none; border: 0; padding: 0; margin-top: 4px; cursor: copy;
+  font-size: 34px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; color: var(--wa-text);
+  font-variant-numeric: tabular-nums;
+}
+.wa-hero-value:hover { color: #fff; }
+.wa-hero-unit { font-size: 15px; font-weight: 500; color: var(--wa-text-dim); margin-left: 2px; }
+.wa-hero-foot { font-size: 11px; color: var(--wa-text-muted); min-height: 16px; margin-top: 2px; }
+.wa-was { color: #f6ad55; }
+.wa-hero-item.wa-changed .wa-hero-value { color: #fbd38d; }
+
+.wa-facts {
+  display: flex; flex-wrap: wrap; gap: 6px 24px; font-size: 12px; color: var(--wa-text);
+  padding-top: 12px; border-top: 1px solid var(--wa-border);
+}
+
+/* Comparison table */
+.wa-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.wa-table th {
+  text-align: right; font-size: 11px; font-weight: 600; color: var(--wa-text-dim);
+  padding: 6px 12px 8px; border-bottom: 1px solid var(--wa-border); white-space: nowrap; vertical-align: bottom;
+}
+.wa-table td { text-align: right; padding: 7px 12px; border-bottom: 1px solid rgba(46, 49, 72, 0.6); color: var(--wa-text); white-space: nowrap; }
+.wa-table td:first-child, .wa-table th:first-child { text-align: left; padding-left: 0; }
+.wa-table tr:last-child td { border-bottom: 0; }
+.wa-table .is-primary { color: var(--wa-text); font-weight: 650; }
+.wa-th-sub { font-weight: 400; color: var(--wa-text-muted); font-size: 10px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; margin-left: auto; }
+.wa-delta { font-size: 11px; color: var(--wa-text-muted); margin-left: 6px; }
+.wa-flag { color: #fbd38d; }
+.wa-flag .wa-delta { color: #f6ad55; }
+
+/* Data story */
+.wa-sharebar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; gap: 2px; background: var(--wa-bg); }
+.wa-sharebar span { display: block; height: 100%; }
+.wa-mgrid { display: grid; gap: 3px; align-items: center; max-width: 640px; }
+.wa-mgrid-head { font-size: 10px; text-align: center; color: var(--wa-text-muted); }
+.wa-mgrid-year { font-size: 11px; color: var(--wa-text-dim); }
+.wa-mgrid-cell {
+  height: 20px; border-radius: 4px; font-size: 9px; font-weight: 700; color: #1a1305;
+  display: flex; align-items: center; justify-content: center; cursor: default;
+  transition: transform 0.12s;
+}
+.wa-mgrid-cell:hover { transform: scale(1.12); outline: 1px solid rgba(255, 255, 255, 0.5); }
+.wa-changelist { list-style: none; padding: 0; margin: 16px 0 0; font-size: 12px; display: grid; gap: 4px; }
+.wa-changelist li { display: flex; align-items: center; gap: 8px; }
+.wa-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+/* Collapsible technical details (native <details>) */
+.wa-details { margin-bottom: 14px; border: 1px solid var(--wa-border); border-radius: 12px; background: var(--wa-surface); }
+.wa-details > summary {
+  cursor: pointer; padding: 12px 18px; font-size: 12px; font-weight: 600; color: var(--wa-text-dim); list-style: none;
+}
+.wa-details > summary::-webkit-details-marker { display: none; }
+.wa-details > summary::before { content: "▸"; display: inline-block; margin-right: 8px; transition: transform 0.15s; }
+.wa-details[open] > summary::before { transform: rotate(90deg); }
+.wa-details-body { padding: 4px 18px 18px; }

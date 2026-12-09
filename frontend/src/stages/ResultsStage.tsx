@@ -8,6 +8,7 @@ import { getPsychroChart, getScatterData, getHeatmapData, getFreezingData, downl
 import type { OmStat, AshraConditionResult } from "../api";
 import Card from "../components/Card";
 import WeatherScatter from "../components/WeatherScatter";
+import DataStory from "../components/DataStory";
 import {
   XAxis, YAxis, Tooltip as RCTooltip,
   CartesianGrid, ResponsiveContainer, BarChart, Bar,
@@ -36,26 +37,29 @@ function MetaRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function MetricBox({ label, value, current, prev, sfx = "" }: {
-  label: string; value: string;
-  /** Numeric value now, and in the run this result replaced — shows "was …" when they differ. */
-  current?: number | null; prev?: number | null; sfx?: string;
+/** Large design value with copy button and "was …" marker after a re-run. */
+function HeroValue({ label, value, prev, sfx }: {
+  label: string; value: number | null; prev: number | null; sfx: string;
 }) {
-  const changed = current != null && prev != null && Math.abs(current - prev) >= 0.05;
-  const delta = changed ? current! - prev! : 0;
+  const [copied, setCopied] = useState(false);
+  const changed = value != null && prev != null && Math.abs(value - prev) >= 0.05;
+  const copy = () => {
+    if (value == null) return;
+    navigator.clipboard?.writeText(value.toFixed(1)).then(() => {
+      setCopied(true); setTimeout(() => setCopied(false), 1200);
+    });
+  };
   return (
-    <div
-      className={changed ? "wa-changed" : undefined}
-      style={{ background: "var(--wa-surface-2)", borderRadius: "8px", padding: "12px", textAlign: "center",
-               border: `1px solid ${changed ? "#b7791f" : "transparent"}` }}
-    >
-      <p style={{ fontSize: "11px", color: "var(--wa-text-dim)", marginBottom: "4px" }}>{label}</p>
-      <p style={{ fontSize: "18px", fontWeight: 700, color: "var(--wa-text)" }}>{value}</p>
-      {changed && (
-        <p style={{ fontSize: "11px", color: "#f6ad55", marginTop: "2px" }} title="Value from the previous run">
-          {delta > 0 ? "▲" : "▼"} {Math.abs(delta).toFixed(1)} · was {prev!.toFixed(1)}{sfx}
-        </p>
-      )}
+    <div className={`wa-hero-item ${changed ? "wa-changed" : ""}`}>
+      <div className="wa-hero-label">{label}</div>
+      <button className="wa-hero-value" onClick={copy} title="Click to copy">
+        {value == null ? "—" : value.toFixed(1)}<span className="wa-hero-unit">{sfx}</span>
+      </button>
+      <div className="wa-hero-foot">
+        {copied ? <span className="wa-strong">Copied</span>
+          : changed ? <span className="wa-was">{value! > prev! ? "▲" : "▼"} {Math.abs(value! - prev!).toFixed(1)} · was {prev!.toFixed(1)}</span>
+          : <span>&nbsp;</span>}
+      </div>
     </div>
   );
 }
@@ -347,130 +351,116 @@ export default function ResultsStage() {
         </div>
       )}
 
-      {/* ── NOAA key metrics ───────────────────────────────────── */}
-      <div className={stale ? "wa-stale" : undefined}>
-      <Card title={`NOAA Design Conditions — ${pct}% exceedance`}>
-        {/* Annual cumulative frequency selector */}
-        <div className="flex flex-wrap items-center gap-2 mb-2">
-          <span className="text-xs text-gray-500 mr-1">Annual exceedance</span>
-          {ACF_OPTIONS.map((opt, i) => (
-            <button
-              key={opt.label}
-              onClick={() => setAcfIdx(i)}
-              title={`${opt.acf}th percentile — exceeded about ${exceedHours(opt.pct)} hours per year`}
-              className={`px-3 py-1 rounded-full border text-xs font-medium transition-colors ${
-                i === acfIdx
-                  ? "bg-[#4f8ef7] text-white border-[#4f8ef7]"
-                  : "bg-[#1a1d27] text-[#8b90a8] border-[#2e3148] hover:border-[#4f8ef7]"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-        <p className="text-xs text-gray-400 mb-3">
-          {pct}% = the {selAcf.acf}th percentile: these temperatures are exceeded about{" "}
-          <strong className="text-gray-600">{exceedHours(pct)} hours a year</strong> on average.
-          Lower % = more extreme, more conservative design.
+      {/* ── Design conditions (hero) ───────────────────────────── */}
+      <section className={`wa-section ${stale ? "wa-stale" : ""}`}>
+        <header className="wa-section-head">
+          <div>
+            <h2>Design conditions</h2>
+            <span className="wa-muted">{meta.station_name || meta.station_id} · NOAA hourly data</span>
+          </div>
+          <div className="wa-seg" role="tablist" aria-label="Annual exceedance">
+            {ACF_OPTIONS.map((opt, i) => (
+              <button key={opt.label} role="tab" aria-selected={i === acfIdx}
+                      className={i === acfIdx ? "is-on" : undefined} onClick={() => setAcfIdx(i)}
+                      title={`${opt.acf}th percentile, exceeded about ${exceedHours(opt.pct)} h per year`}>
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </header>
+        <p className="wa-muted text-xs mb-4">
+          {pct}% annual exceedance ({selAcf.acf}th percentile): exceeded about{" "}
+          <span className="wa-strong">{exceedHours(pct)} hours a year</span>. A lower % is more extreme and more conservative.
         </p>
-        <div key={pct} className="wa-flash grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-          <MetricBox label={`${pct}% Tdb`} value={fmt1(nTdb, sfx)}  current={nTdb}  prev={pTdb}  sfx={sfx} />
-          <MetricBox label={`${pct}% Twb`} value={fmt1(nTwb, sfx)}  current={nTwb}  prev={pTwb}  sfx={sfx} />
-          <MetricBox label="MCWB @ Tdb"    value={fmt1(nMcwb, sfx)} current={nMcwb} prev={pMcwb} sfx={sfx} />
-          <MetricBox label="MCDB @ Twb"    value={fmt1(nMcdb, sfx)} current={nMcdb} prev={pMcdb} sfx={sfx} />
+
+        <div key={pct} className="wa-flash wa-hero">
+          <HeroValue label="Dry bulb"            value={nTdb}  prev={pTdb}  sfx={sfx} />
+          <HeroValue label="Wet bulb"            value={nTwb}  prev={pTwb}  sfx={sfx} />
+          <HeroValue label="Coincident WB @ DB"  value={nMcwb} prev={pMcwb} sfx={sfx} />
+          <HeroValue label="Coincident DB @ WB"  value={nMcdb} prev={pMcdb} sfx={sfx} />
         </div>
+
         {(maxDegHrsYear != null || totalKdegHrs != null) && (
-          <div className="grid grid-cols-2 gap-3 mb-4">
-            {maxDegHrsYear != null && (
-              <MetricBox label="Max deg-hrs year" value={String(maxDegHrsYear)} />
-            )}
+          <div className="wa-facts">
+            {maxDegHrsYear != null && <span><span className="wa-muted">Hottest year (degree-hours)</span> {maxDegHrsYear}</span>}
             {totalKdegHrs != null && (
-              <MetricBox
-                label={`Total k${sfx}-hrs (10yr)`}
-                value={`${(units === "C" ? totalKdegHrs * 5 / 9 : totalKdegHrs).toFixed(1)}`}
-              />
+              <span><span className="wa-muted">Total k{sfx}-hours, 10 yr</span>{" "}
+                {(units === "C" ? totalKdegHrs * 5 / 9 : totalKdegHrs).toFixed(1)}</span>
             )}
+            <span><span className="wa-muted">Pressure</span> {pressureDisplay}</span>
           </div>
         )}
 
-        {/* Comparison table NOAA vs ASHRAE#1..N vs OM */}
-        {(omResult || hasAshrae) && (
-          <div className="overflow-x-auto">
-            <table className="text-xs w-full">
-              <thead>
-                <tr className="border-b border-gray-200">
-                  <th className="text-left py-1.5 pr-4 text-gray-500 font-semibold">Metric</th>
-                  <th className="text-right py-1.5 pr-4 text-blue-700 font-semibold">NOAA</th>
-                  {ashraShow.map((a, i) => (
-                    <th key={a.wmo} className="text-right py-1.5 pr-4 text-purple-700 font-semibold whitespace-nowrap">
-                      {i === 0 ? "★ " : ""}ASHRAE #{i + 1}
-                      {a.ashrae_version && (
-                        <span className="text-gray-400 font-normal"> ({a.ashrae_version})</span>
+        {/* Comparison with other sources */}
+        {(omResult || hasAshrae || omLoading) && (() => {
+          const tol = units === "C" ? 1.1 : 2;   // flag differences above ~2 °F
+          const rows = [
+            { label: "Dry bulb",           noaa: nTdb,  key: "tdb"  as const, om: omTdb },
+            { label: "Wet bulb",           noaa: nTwb,  key: "twb"  as const, om: omTwb },
+            { label: "Coincident WB @ DB", noaa: nMcwb, key: "mcwb" as const, om: omMcwb },
+            { label: "Coincident DB @ WB", noaa: nMcdb, key: "mcdb" as const, om: omMcdb },
+          ];
+          const Cmp = ({ v, base }: { v: number | null; base: number | null }) => {
+            if (v == null) return <span className="wa-muted">—</span>;
+            const d = base != null ? v - base : null;
+            const big = d != null && Math.abs(d) > tol;
+            return (
+              <span className={big ? "wa-flag" : undefined}
+                    title={big ? `Differs from NOAA by more than ${tol}${sfx}` : undefined}>
+                {v.toFixed(1)}
+                {d != null && Math.abs(d) >= 0.05 && (
+                  <span className="wa-delta">{d > 0 ? "+" : "−"}{Math.abs(d).toFixed(1)}</span>
+                )}
+              </span>
+            );
+          };
+          return (
+            <div className="mt-6">
+              <div className="wa-subhead">Compared with other sources <span className="wa-muted">· difference from NOAA, flagged above {tol}{sfx}</span></div>
+              <div className="overflow-x-auto">
+                <table className="wa-table">
+                  <thead>
+                    <tr>
+                      <th />
+                      <th className="is-primary">NOAA</th>
+                      {ashraShow.map((a, i) => (
+                        <th key={a.wmo} title={a.station ?? a.wmo}>
+                          ASHRAE {i + 1}{a.ashrae_version ? ` (${a.ashrae_version})` : ""}
+                          <div className="wa-th-sub">{a.station ?? a.wmo}</div>
+                        </th>
+                      ))}
+                      {(omResult || omLoading || omError) && (
+                        <th>ERA5<div className="wa-th-sub">Open-Meteo reanalysis</div></th>
                       )}
-                    </th>
-                  ))}
-                  {omResult && <th className="text-right py-1.5 text-emerald-700 font-semibold">Open-Meteo</th>}
-                  {!omResult && omLoading && <th className="text-right py-1.5 text-emerald-600 font-semibold animate-pulse">OM…</th>}
-                  {!omResult && omError && <th className="text-right py-1.5 text-orange-500 font-semibold">OM ✕</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {[
-                  { label: `${pct}% Tdb (${sfx})`, noaa: nTdb,  key: "tdb"  as const },
-                  { label: `${pct}% Twb (${sfx})`, noaa: nTwb,  key: "twb"  as const },
-                  { label: `MCWB @ Tdb (${sfx})`,  noaa: nMcwb, key: "mcwb" as const },
-                  { label: `MCDB @ Twb (${sfx})`,  noaa: nMcdb, key: "mcdb" as const },
-                ].map((row) => (
-                  <tr key={row.label} className="border-b border-gray-100 hover:bg-gray-50">
-                    <td className="py-1 pr-4 text-gray-600">{row.label}</td>
-                    <td className="py-1 pr-4 text-right font-mono text-blue-700">{fmt1(row.noaa)}</td>
-                    {ashraShow.map((a) => (
-                      <td key={a.wmo} className="py-1 pr-4 text-right font-mono text-purple-700">
-                        {fmt1(a.levels?.[ashraLevelKey as LvKey]?.[row.key] ?? null)}
-                      </td>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r) => (
+                      <tr key={r.key}>
+                        <td className="wa-muted">{r.label} ({sfx})</td>
+                        <td className="is-primary">{fmt1(r.noaa)}</td>
+                        {ashraShow.map((a) => (
+                          <td key={a.wmo}><Cmp v={a.levels?.[ashraLevelKey as LvKey]?.[r.key] ?? null} base={r.noaa} /></td>
+                        ))}
+                        {omResult && <td><Cmp v={r.om} base={r.noaa} /></td>}
+                        {!omResult && omLoading && <td className="wa-muted animate-pulse">loading…</td>}
+                        {!omResult && !omLoading && omError && <td className="wa-muted" title={omError}>unavailable</td>}
+                      </tr>
                     ))}
-                    {omResult && (
-                      <td className="py-1 text-right font-mono text-emerald-700">
-                        {fmt1(row.key === "tdb" ? omTdb : row.key === "twb" ? omTwb : row.key === "mcwb" ? omMcwb : omMcdb)}
-                      </td>
-                    )}
-                    {!omResult && omLoading && <td className="py-1 text-right text-emerald-600 text-xs animate-pulse">…</td>}
-                    {!omResult && omError && <td className="py-1 text-right text-orange-500 text-xs">—</td>}
-                  </tr>
-                ))}
-                <tr className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="py-1 pr-4 text-gray-600">Pressure ({pUnit})</td>
-                  <td className="py-1 pr-4 text-right font-mono text-blue-700">{pressureDisplay}</td>
-                  {ashraShow.map((a) => (
-                    <td key={a.wmo} className="py-1 pr-4 text-right font-mono text-purple-700">
-                      {a.pressure_psia != null
-                        ? `${(units === "C" ? a.pressure_psia * 6.8948 : a.pressure_psia).toFixed(3)}`
-                        : "—"}
-                    </td>
-                  ))}
-                  {omResult && <td className="py-1 text-right font-mono text-emerald-700">—</td>}
-                  {!omResult && omLoading && <td className="py-1 text-right text-emerald-600 text-xs animate-pulse">…</td>}
-                  {!omResult && omError && <td className="py-1 text-right text-orange-500 text-xs">—</td>}
-                </tr>
-                <tr className="hover:bg-gray-50">
-                  <td className="py-1 pr-4 text-gray-600">Station</td>
-                  <td className="py-1 pr-4 text-right font-mono text-blue-700 text-xs">{meta.station_id}</td>
-                  {ashraShow.map((a) => (
-                    <td key={a.wmo} className="py-1 pr-4 text-right font-mono text-purple-700 text-xs">
-                      {a.station ?? a.wmo}
-                    </td>
-                  ))}
-                  {omResult && <td className="py-1 text-right font-mono text-emerald-700 text-xs">ERA5</td>}
-                  {!omResult && omLoading && <td className="py-1 text-right text-emerald-600 text-xs animate-pulse">fetching ERA5…</td>}
-                  {!omResult && omError && <td className="py-1 text-right text-orange-500 text-xs" title={omError ?? ""}>ERA5 ✕</td>}
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })()}
+      </section>
 
-      </div>
+      {/* ── How the data was prepared ─────────────────────────────── */}
+      {processResult.data_story && processResult.data_story.cells.length > 0 && (
+        <div className={stale ? "wa-stale" : undefined}>
+          <DataStory story={processResult.data_story} />
+        </div>
+      )}
 
       {/* ── ASHRAE all stations detail (collapsible) ─────────── */}
       {ashraConditions.length > 0 && (
@@ -494,7 +484,9 @@ export default function ResultsStage() {
           { label: "Winterization", rows: m.rows_winterization },
         ];
         return (
-          <Card title="Processing QA" className={stale ? "wa-stale" : ""}>
+          <details className={`wa-details ${stale ? "wa-stale" : ""}`}>
+            <summary>Technical processing details</summary>
+            <div className="wa-details-body">
             <div className="grid grid-cols-5 gap-2 mb-3">
               {steps.map((s, i) => (
                 <div key={s.label} className="text-center">
@@ -530,7 +522,8 @@ export default function ResultsStage() {
                 {pqa.messages.map((msg, i) => <li key={i}>⚠ {msg}</li>)}
               </ul>
             )}
-          </Card>
+            </div>
+          </details>
         );
       })()}
 
