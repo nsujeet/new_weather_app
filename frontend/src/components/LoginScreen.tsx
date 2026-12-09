@@ -37,6 +37,36 @@ const oauthButtonStyle: React.CSSProperties = {
   transition: "border-color 0.15s",
 };
 
+type Providers = { google: boolean; microsoft: boolean; password: boolean };
+const PROVIDERS_KEY = "wa.loginProviders";
+
+// Which sign-in buttons to show. Fetched once, as early as possible (App calls
+// prefetchProviders before it even knows whether you're logged in), and
+// remembered so the next visit shows the right buttons immediately.
+let providersPromise: Promise<Providers | null> | null = null;
+
+export function prefetchProviders(apiBase: string): Promise<Providers | null> {
+  if (!providersPromise) {
+    providersPromise = fetch(`${apiBase}/auth/providers`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return null;
+        const p = { google: !!d.google, microsoft: !!d.microsoft, password: d.password !== false };
+        try { localStorage.setItem(PROVIDERS_KEY, JSON.stringify(p)); } catch { /* private mode */ }
+        return p;
+      })
+      .catch(() => null);
+  }
+  return providersPromise;
+}
+
+function rememberedProviders(): Providers | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(PROVIDERS_KEY) || "null");
+    return v && typeof v.google === "boolean" ? v : null;
+  } catch { return null; }
+}
+
 interface Props {
   apiBase: string;
   onLogin: (email: string) => void;
@@ -47,13 +77,17 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
   const [password, setPassword] = useState("");
   const [error,    setError]    = useState("");
   const [loading,  setLoading]  = useState(false);
-  const [providers, setProviders] = useState({ google: true, microsoft: false, password: true });
+  // null = not known yet: show no buttons rather than guess and show the wrong one
+  const [providers, setProviders] = useState<Providers | null>(rememberedProviders);
 
   useEffect(() => {
-    fetch(`${apiBase}/auth/providers`, { credentials: "include" })
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => { if (d) setProviders({ google: !!d.google, microsoft: !!d.microsoft, password: d.password !== false }); })
-      .catch(() => {});
+    let live = true;
+    prefetchProviders(apiBase).then((p) => {
+      if (!live) return;
+      // If the server can't be reached, fall back to showing everything.
+      setProviders(p ?? rememberedProviders() ?? { google: true, microsoft: true, password: true });
+    });
+    return () => { live = false; };
   }, [apiBase]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -96,7 +130,13 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
           Sign in to continue
         </p>
 
-        {providers.google && (
+        {!providers && (
+          <div className="wa-login-skel" role="status" aria-label="Loading sign-in options">
+            <span /><span />
+          </div>
+        )}
+
+        {providers?.google && (
           <a
             href={`${apiBase}/auth/login`}
             style={oauthButtonStyle}
@@ -108,7 +148,7 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
           </a>
         )}
 
-        {providers.microsoft && (
+        {providers?.microsoft && (
           <a
             href={`${apiBase}/auth/microsoft/login`}
             style={oauthButtonStyle}
@@ -120,11 +160,11 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
           </a>
         )}
 
-        {providers.password && (
+        {providers?.password && (
           <>
-            {(providers.google || providers.microsoft) && <div style={{ height: 10 }} />}
+            {(providers?.google || providers?.microsoft) && <div style={{ height: 10 }} />}
 
-          {(providers.google || providers.microsoft) && <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
+          {(providers?.google || providers?.microsoft) && <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
             <div style={{ flex: 1, height: 1, background: "var(--wa-border)" }} />
             <span style={{ fontSize: 11, color: "var(--wa-text-muted)" }}>or</span>
             <div style={{ flex: 1, height: 1, background: "var(--wa-border)" }} />

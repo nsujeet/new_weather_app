@@ -3,7 +3,7 @@ import "./App.css";
 import { useStore, useResultsStale } from "./store";
 import type { AppState } from "./store";
 import ChatPanel from "./components/ChatPanel";
-import LoginScreen from "./components/LoginScreen";
+import LoginScreen, { prefetchProviders } from "./components/LoginScreen";
 import SiteStage from "./stages/SiteStage";
 import StationStage from "./stages/StationStage";
 import YearsStage from "./stages/YearsStage";
@@ -275,6 +275,9 @@ export default function App() {
   const [showLogin, setShowLogin] = useState(false);
 
   useEffect(() => {
+    // Ask which sign-in buttons to show at the same time as "am I logged in?",
+    // so the login page doesn't wait for a second round trip.
+    if (import.meta.env.PROD) prefetchProviders(BASE);
     fetch(`${BASE}/auth/me`, { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {

@@ -3,7 +3,7 @@ guest_config.py — reads email/password pairs from Google Sheet.
 Sheet columns: A=email, B=password. Cached 5 min.
 Env vars: GOOGLE_SERVICE_ACCOUNT_JSON, GUEST_CONFIG_SHEET_ID
 """
-import json, os, time
+import json, os, threading, time
 from typing import Optional
 
 _cache: dict = {"users": None, "ts": 0.0}
@@ -56,46 +56,76 @@ def get_password_users() -> dict[str, str]:
 #   microsoft  | ON
 #   password   | OFF
 # Values: ON/OFF, TRUE/FALSE (checkboxes), YES/NO, 1/0. Read every 60 s.
-_settings_cache: dict = {"values": None, "ts": 0.0}
+_settings_cache: dict = {"values": None, "ts": 0.0, "svc": None}
+_settings_lock = threading.Lock()
 _SETTINGS_TTL = 60
 _SETTINGS_RANGE = "Settings!A:B"
 
 
-def get_settings() -> dict[str, str]:
-    """Return {name: value} from the Settings tab (lower-case), cached 60 s.
-    Returns {} if the sheet or tab is unavailable."""
-    now = time.time()
-    if _settings_cache["values"] is not None and now - _settings_cache["ts"] < _SETTINGS_TTL:
-        return _settings_cache["values"]
-
+def _read_settings_sheet() -> Optional[dict[str, str]]:
+    """Read the Settings tab. None if it can't be read right now."""
     creds_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "")
     if not creds_json or not _SHEET_ID:
-        _settings_cache.update({"values": {}, "ts": now})
         return {}
     try:
-        from google.oauth2.service_account import Credentials
-        from googleapiclient.discovery import build
-
-        creds = Credentials.from_service_account_info(
-            json.loads(creds_json),
-            scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
-        )
-        svc  = build("sheets", "v4", credentials=creds, cache_discovery=False)
+        if _settings_cache.get("svc") is None:
+            from google.oauth2.service_account import Credentials
+            from googleapiclient.discovery import build
+            creds = Credentials.from_service_account_info(
+                json.loads(creds_json),
+                scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
+            )
+            _settings_cache["svc"] = build("sheets", "v4", credentials=creds, cache_discovery=False)
         rows = (
-            svc.spreadsheets().values()
+            _settings_cache["svc"].spreadsheets().values()
             .get(spreadsheetId=_SHEET_ID, range=_SETTINGS_RANGE)
             .execute()
             .get("values", [])
         )
-        values = {
+        return {
             r[0].strip().lower(): r[1].strip().lower()
             for r in rows if len(r) >= 2 and r[0].strip()
         }
     except Exception:
-        # Keep the last good values if the sheet is briefly unreachable.
-        values = _settings_cache["values"] or {}
-    _settings_cache.update({"values": values, "ts": now})
-    return values
+        return None
+
+
+def _refresh_settings() -> None:
+    try:
+        values = _read_settings_sheet()
+        if values is not None:                  # keep last good values on failure
+            _settings_cache["values"] = values
+        elif _settings_cache["values"] is None:
+            _settings_cache["values"] = {}
+        _settings_cache["ts"] = time.time()
+    finally:
+        _settings_lock.release()
+
+
+def refresh_settings_async() -> None:
+    """Start a background refresh unless one is already running."""
+    if _settings_lock.acquire(blocking=False):
+        threading.Thread(target=_refresh_settings, daemon=True).start()
+
+
+def get_settings() -> dict[str, str]:
+    """Return {name: value} from the Settings tab (lower-case).
+
+    Never waits on Google once a value is known: an expired cache is returned
+    as is and refreshed in the background, so the login page answers at once
+    and picks up a sheet change within about a minute. Only the very first
+    call after start-up (before the warm-up finishes) reads the sheet inline.
+    Returns {} if the sheet or tab is unavailable."""
+    if _settings_cache["values"] is None:
+        _settings_lock.acquire()
+        if _settings_cache["values"] is None:
+            _refresh_settings()                 # releases the lock
+        else:
+            _settings_lock.release()
+        return _settings_cache["values"] or {}
+    if time.time() - _settings_cache["ts"] >= _SETTINGS_TTL:
+        refresh_settings_async()
+    return _settings_cache["values"]
 
 
 def setting_flag(name: str) -> Optional[bool]:
