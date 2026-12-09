@@ -45,8 +45,10 @@ _INFO_URL  = "https://www.googleapis.com/oauth2/v3/userinfo"
 # Microsoft uses the same callback URL as Google (/api/auth/callback), so only
 # one redirect URI has to be registered. The OAuth "state" starts with "ms."
 # so the callback knows which provider to exchange the code with.
-_MS_SCOPE    = "openid email profile User.Read"
-_MS_INFO_URL = "https://graph.microsoft.com/v1.0/me"
+# Only OpenID scopes (no Microsoft Graph User.Read): name and email come from
+# the ID token, so an app registration approved for basic sign-in needs no
+# extra admin consent.
+_MS_SCOPE    = "openid email profile"
 _MS_STATE_PREFIX = "ms."
 
 
@@ -115,14 +117,28 @@ def _microsoft_userinfo(request: Request, code: str) -> tuple[str, str]:
         scope=_MS_SCOPE,
     )
     try:
-        oauth.fetch_token(ms["token_url"], code=code, grant_type="authorization_code")
-        info = oauth.get(_MS_INFO_URL).json()
+        token = oauth.fetch_token(ms["token_url"], code=code, grant_type="authorization_code")
+        claims = _jwt_claims(token.get("id_token", ""))
     except Exception as e:
         log.warning("Microsoft OAuth callback failed: %s", e)
         raise HTTPException(status_code=400, detail=f"Authentication failed: {e}")
-    email = (info.get("mail") or info.get("userPrincipalName") or "").lower()
-    name  = info.get("displayName") or email
+    email = (claims.get("email") or claims.get("preferred_username") or claims.get("upn") or "").lower()
+    name  = claims.get("name") or email
     return email, name
+
+
+def _jwt_claims(id_token: str) -> dict:
+    """Decode an ID token's payload.
+
+    The token was received directly from Microsoft's token endpoint over TLS in
+    the authorization-code flow, which OpenID Connect Core (section 3.1.3.7)
+    allows in place of signature validation.
+    """
+    import base64
+    import json
+    payload = id_token.split(".")[1]
+    payload += "=" * (-len(payload) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload))
 
 
 @router.get("/login")
