@@ -1,17 +1,18 @@
 """
-Simple Psychrometric Chart using psychrolib
-Clean and straightforward implementation
+Psychrometric chart (ASHRAE style, IP units) with hourly weather data and the TIAC design points.
 """
 
+from io import BytesIO, StringIO
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-from matplotlib.patches import FancyArrowPatch
 import psychrolib as psy
-from typing import Dict, List, Tuple, Optional
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.patches import FancyArrowPatch
 
-# Set psychrolib to use IP units
 psy.SetUnitSystem(psy.IP)
+
 
 def normalize_weather_columns(df):
     """Normalize column names to standard format"""
@@ -23,49 +24,47 @@ def normalize_weather_columns(df):
     }
     return df.rename(columns=column_map)
 
+
+def load_weather_file(file_path: str) -> pd.DataFrame:
+    """Load weather data from CSV file"""
+    return normalize_weather_columns(pd.read_csv(file_path))
+
+
 def calculate_point_data(tdb, twb, pressure_psia):
-    """Calculate humidity ratio"""
+    """(tdb, twb, humidity ratio, dew point) for a design point."""
     w = psy.GetHumRatioFromTWetBulb(tdb, twb, pressure_psia)
     tdp = psy.GetTDewPointFromHumRatio(tdb, w, pressure_psia)
     return (tdb, twb, w, tdp)
 
 
-def find_saturation_segment(tdb_start, tdb_end, tdb_sat, w_sat):
-    """Find points on saturation line between tdb_start and tdb_end"""
-    sat_segment_tdb = []
-    sat_segment_w = []
-    for i, (t_sat, w_sat_val) in enumerate(zip(tdb_sat, w_sat)):
-        if not np.isnan(w_sat_val):
-            if tdb_start < tdb_end:
-                if tdb_start <= t_sat <= tdb_end:
-                    sat_segment_tdb.append(t_sat)
-                    sat_segment_w.append(w_sat_val)
-            else:
-                if tdb_end <= t_sat <= tdb_start:
-                    sat_segment_tdb.append(t_sat)
-                    sat_segment_w.append(w_sat_val)
-    return sat_segment_tdb, sat_segment_w
+def _safe(func, *args):
+    """psychrolib raises on impossible inputs (bad weather rows); return NaN instead."""
+    try:
+        return func(*args)
+    except Exception:
+        return np.nan
 
-def draw_arrow_segments(ax, points_tdb, points_w, color, linewidth=10, linestyle='--', alpha=0.8):
-    """Draw arrow segment connecting points"""
-    if len(points_tdb) < 2:
-        return
-    
-    for i in range(len(points_tdb) - 1):
-        ax.annotate('', xy=(points_tdb[i+1], points_w[i+1]),
-                   xytext=(points_tdb[i], points_w[i]),
-                   arrowprops=dict(arrowstyle='->', color=color, lw=linewidth, linestyle=linestyle, alpha=alpha))
+
+def _read_weather(weather_data):
+    """Weather as a DataFrame, from a file path, a Streamlit upload or a DataFrame."""
+    if isinstance(weather_data, str):
+        return load_weather_file(weather_data)
+    if hasattr(weather_data, 'read'):  # Streamlit upload: rewind so a re-run can read it again
+        weather_data.seek(0)
+        return normalize_weather_columns(pd.read_csv(StringIO(weather_data.read().decode('utf-8'))))
+    return normalize_weather_columns(weather_data)
+
 
 def create_simple_psychrometric_chart(
-    weather_data,
+    weather_data: str,
     elevation_ft: float = 0,
     location_name: str = "Location",
-    output_file: str = None,
-    unit_system: str = "IP",
-    tdb_min: float = None,  # None → 0°C / 10°F standard frame
-    tdb_max: float = None,  # None → 50°C / 120°F standard frame
-    w_min: float = None,    # None → auto from data
-    w_max: float = None,    # None → auto from data
+    output_file: str = None,  # ignored, kept so older calls still work
+    unit_system: str = "IP",  # only IP for now
+    tdb_min: float = 10.0,  # °F; None = automatic (10, lower if the data needs it)
+    tdb_max: float = 120.0,  # °F; None = automatic (120, higher if the data needs it)
+    w_min: float = 0.0,
+    w_max: float = 0.07,  # lb/lb; None = automatic (0.07, higher if the data needs it)
     show_dew_point: bool = False,
     T1_SEA_Tdb: float = None,
     T1_SEA_Twb: float = None,
@@ -75,671 +74,388 @@ def create_simple_psychrometric_chart(
     T1_Customer_description: str = None,
     T2_SEA_Tdb: float = None,
     T2_Customer_Tdb: float = None,
-    show_SEA_Cooling_path: bool = False,
-    show_Customer_Cooling_path: bool = False,
-    bin_size_db: float = 0.9,  # Default: 3.6°F (IP) or 2.0°C (SI)
-    bin_size_wb: float = 0.9,  # Default: 3.6°F (IP) or 2.0°C (SI)
-    # show_wet_bulb: bool = False,
-    # show_enthalpy: bool = False,
-    # show_rh: bool = False,
-) -> str:
+    show_SEA_Cooling_path: bool = True,
+    show_T1_SEA_only: bool = False,
+    show_Customer_Cooling_path: bool = True,
+    show_T1_Customer_only: bool = False,
+    bin_size_db: float = 0.9,  # °F, bin size for the hours-per-bin colour
+    bin_size_wb: float = 0.9,
+    show_enthalpy_line: bool = False,  # constant-enthalpy line from each T1 to the saturation curve
+    show_SEA_axis_lines: bool = False,  # vertical (const Tdb) + wet-bulb diagonal from SEA T1
+    show_Customer_axis_lines: bool = False,  # same for Customer T1
+    scatter_dot_size: float = 20.0,
+) -> dict:
     """
-    Create a simple psychrometric chart with weather data
-    
-    Args:
-        weather_data: DataFrame or file path string with weather data
-        elevation_ft: Elevation in feet (IP) or meters (SI)
-        location_name: Name for the chart title
-        output_file: Output file path (optional)
-        unit_system: "IP" for Imperial units or "SI" for metric units
-    
-    Returns:
-        Path to saved chart
-    """
-    
-    # Set psychrolib unit system and create helper variables
-    is_si = unit_system.upper() == "SI"
-    temp_unit = '°C' if is_si else '°F'
-    
-    if is_si:
-        psy.SetUnitSystem(psy.SI)
-        elevation_m = elevation_ft  # elevation_ft is actually meters in SI mode
-        elevation_ft = elevation_m * 3.28084  # Convert to feet for display
-    else:
-        psy.SetUnitSystem(psy.IP)
-        elevation_m = elevation_ft * 0.3048  # Convert feet to meters
-    
-    # Handle file path input or Streamlit uploaded file
-    if isinstance(weather_data, str):
-        weather_data = load_weather_file(weather_data)
-    elif hasattr(weather_data, 'read'):  # Streamlit uploaded file
-        import io
-        weather_data = pd.read_csv(io.StringIO(weather_data.read().decode('utf-8')))
-        weather_data = normalize_weather_columns(weather_data)
-    
-    # Calculate pressure from elevation
-    if is_si:
-        # SI units: pressure in Pa, elevation in meters
-        pressure_Pa = 101325 * (1 - 0.0000065 * elevation_m) ** 5.2559
-        pressure_psia_display = pressure_Pa * 0.000145038  # for display only
-        pressure_inHg = pressure_psia_display / 0.491154
-    else:
-        # IP units: pressure in inHg, elevation in feet
-        pressure_inHg = 29.92 * (1 - 0.0000068753 * elevation_ft) ** 5.2559
-        pressure_Pa = pressure_inHg * 0.491154 / 0.000145038
-        pressure_psia_display = pressure_inHg * 0.491154
+    Psychrometric chart with hourly weather data and the TIAC design points, in IP units.
 
-    # psychrolib expects Pa in SI mode, psia in IP mode
-    pressure_psia = pressure_Pa if is_si else pressure_psia_display
-    
-    # Create figure with ASHRAE-style appearance
+    Chart range: defaults are 10-120 °F and 0-0.07 lb/lb; change them to zoom in or out.
+    Weather hours left outside the chart are counted in a note under it. Pass None for an
+    edge to widen it automatically so every weather hour and design point fits.
+
+    weather_data: file path, Streamlit upload or DataFrame with Tdb plus Twb (or RH) columns.
+    Returns {"plot_bytes": PNG bytes}.
+    """
+    if str(unit_system).upper() != "IP":
+        raise ValueError("Only IP units (°F, lb/lb) are supported for now; set unit_system='IP'.")
+    psy.SetUnitSystem(psy.IP)  # psychrolib's unit setting is global; make sure it is IP here
+    temp_unit = '°F'
+
+    pressure_inHg = 29.92 * (1 - 0.0000068753 * elevation_ft) ** 5.2559
+    p = pressure_inHg * 0.491154  # psia
+
+    # ---- Weather: dry bulb, wet bulb (from RH if there is no wet bulb) and humidity ratio ----
+    df = _read_weather(weather_data)
+    if 'Tdb_F' not in df.columns:
+        raise ValueError("Weather data needs a dry bulb column (Tdb or Tdb_F).")
+    tdb = pd.to_numeric(df['Tdb_F'], errors='coerce').to_numpy(float)
+    if 'Twb_F' in df.columns:
+        twb = np.minimum(pd.to_numeric(df['Twb_F'], errors='coerce').to_numpy(float), tdb)
+        w = np.array([_safe(psy.GetHumRatioFromTWetBulb, a, b, p) for a, b in zip(tdb, twb)])
+    elif 'RH_percent' in df.columns:
+        rh = np.clip(pd.to_numeric(df['RH_percent'], errors='coerce').to_numpy(float) / 100, 0, 1)
+        w = np.array([_safe(psy.GetHumRatioFromRelHum, a, b, p) for a, b in zip(tdb, rh)])
+        twb = np.array([_safe(psy.GetTWetBulbFromHumRatio, a, b, p) for a, b in zip(tdb, w)])
+    else:
+        raise ValueError("Weather data needs a wet bulb (Twb) or relative humidity (RH) column.")
+    ok = np.isfinite(tdb) & np.isfinite(twb) & np.isfinite(w)
+    tdb, twb, w = tdb[ok], twb[ok], w[ok]
+
+    # Design points: (T1 dry bulb, T1 wet bulb, T2) for SEA and Customer
+    designs = [(T1_SEA_Tdb, T1_SEA_Twb, T2_SEA_Tdb), (T1_Customer_Tdb, T1_Customer_Twb, T2_Customer_Tdb)]
+    design_t = [v for d in designs for v in d if v is not None]
+    design_w = [psy.GetHumRatioFromTWetBulb(a, b, p) for a, b, _ in designs if a is not None and b is not None]
+
+    # ---- Chart range: standard range, widened to fit the data and design points ----
+    all_t = np.concatenate([tdb, design_t])
+    all_w = np.concatenate([w, design_w])
+    if tdb_min is None:
+        tdb_min = min(10.0, 5 * np.floor((all_t.min() - 2) / 5)) if all_t.size else 10.0
+    if tdb_max is None:
+        tdb_max = max(120.0, 5 * np.ceil((all_t.max() + 2) / 5)) if all_t.size else 120.0
+    if w_min is None:
+        w_min = 0.0
+    if w_max is None:
+        w_max = max(0.07, 0.005 * np.ceil((all_w.max() + 0.002) / 0.005)) if all_w.size else 0.07
+    if not (tdb_max > tdb_min and w_max > w_min):
+        raise ValueError(f"Chart range is empty: tdb {tdb_min}-{tdb_max}, w {w_min}-{w_max}.")
+    span = tdb_max - tdb_min
+    hours_outside = int(np.sum((tdb < tdb_min) | (tdb > tdb_max) | (w < w_min) | (w > w_max)))
+
     fig, ax = plt.subplots(figsize=(21, 14))
     fig.patch.set_facecolor('white')
-    
-    # Fixed standard frame — consistent across sessions and sites
-    if tdb_min is None:
-        tdb_min = 0 if is_si else 10
-    if tdb_max is None:
-        tdb_max = 50 if is_si else 120
-    
-    # Calculate humidity ratio from weather data and store in DataFrame
-    w_data = []
-    for _, row in weather_data.iterrows():
-        try:
-            if is_si:
-                # Convert temperatures to SI if needed
-                if 'Tdb_F' in weather_data.columns:
-                    tdb = (row['Tdb_F'] - 32) * 5/9
-                    twb = (row['Twb_F'] - 32) * 5/9
-                else:
-                    tdb = row['Tdb_C']
-                    twb = row['Twb_C']
-                
-                if 'Twb_F' in weather_data.columns or 'Twb_C' in weather_data.columns:
-                    w = psy.GetHumRatioFromTWetBulb(tdb, twb, pressure_psia)
-                elif 'RH_percent' in weather_data.columns:
-                    w = psy.GetHumRatioFromRelHum(tdb, row['RH_percent']/100, pressure_psia)
-                else:
-                    w_data.append(np.nan)
-                    continue
-            else:
-                # IP units
-                if 'Twb_F' in weather_data.columns:
-                    w = psy.GetHumRatioFromTWetBulb(row['Tdb_F'], row['Twb_F'], pressure_psia)
-                elif 'RH_percent' in weather_data.columns:
-                    w = psy.GetHumRatioFromRelHum(row['Tdb_F'], row['RH_percent']/100, pressure_psia)
-                else:
-                    w_data.append(np.nan)
-                    continue
-            w_data.append(w)
-        except:
-            w_data.append(np.nan)
-    
-    # Store humidity ratio in DataFrame
-    weather_data = weather_data.copy()
-    weather_data['humidity_ratio'] = w_data
+    ax.set_facecolor('white')
 
-    # Tdb/Twb in the correct axis unit (°C in SI, °F in IP)
-    if is_si and 'Tdb_F' in weather_data.columns:
-        weather_data['Tdb_plot'] = (weather_data['Tdb_F'] - 32) * 5 / 9
-        weather_data['Twb_plot'] = (weather_data['Twb_F'] - 32) * 5 / 9
-    elif is_si and 'Tdb_C' in weather_data.columns:
-        weather_data['Tdb_plot'] = weather_data['Tdb_C']
-        weather_data['Twb_plot'] = weather_data['Twb_C']
-    else:
-        weather_data['Tdb_plot'] = weather_data['Tdb_F']
-        weather_data['Twb_plot'] = weather_data['Twb_F']
-    
-    # Humidity ratio range — always auto from data, rounded to clean 0.005 steps
-    if w_min is None or w_max is None:
-        valid_w_data = [w for w in w_data if not np.isnan(w)]
-        if valid_w_data:
-            import math as _math
-            if w_min is None:
-                w_min = 0.0
-            if w_max is None:
-                _raw_max = max(valid_w_data) + 0.002
-                w_max = _math.ceil(_raw_max / 0.005) * 0.005
-                w_max = max(w_max, 0.010)  # minimum sensible range
-        else:
-            if w_min is None:
-                w_min = 0.0
-            if w_max is None:
-                w_max = 0.07  # Fallback range
-    
-    # Create saturation line (100% RH)
-    tdb_sat = np.linspace(tdb_min, tdb_max, 200)
-    w_sat = []
-    for t in tdb_sat:
-        try:
-            w = psy.GetHumRatioFromTWetBulb(t, t, pressure_psia)
-            w_sat.append(w)
-        except:
-            w_sat.append(np.nan)
-    
+    # ---- Saturation curve (100% RH) ----
+    tdb_sat = np.linspace(tdb_min, tdb_max, 400)
+    w_sat = np.array([psy.GetHumRatioFromTWetBulb(t, t, p) for t in tdb_sat])
     ax.plot(tdb_sat, w_sat, 'k-', linewidth=3, label='Saturation Line (100% RH)')
-    
-    # Add constant RH lines
-    for rh in range(10, 91, 5):
-        w_rh = []
-        tdb_rh = []
-        for t in np.linspace(tdb_min, tdb_max, 100):
-            try:
-                w = psy.GetHumRatioFromRelHum(t, rh/100, pressure_psia)
-                if 0 <= w <= w_max:
-                    w_rh.append(w)
-                    tdb_rh.append(t)
-            except:
-                continue
-        if w_rh:
-            ax.plot(tdb_rh, w_rh, 'b-', alpha=0.7, linewidth=1.0, 
-                   label='Relative Humidity Lines (%)' if rh == 10 else None)
-    
-    # Add RH% labels at intersection of dry bulb line and RH curves - easily configurable
-    rh_label_dry_bulb = 105 if not is_si else 40.6  # X-axis: dry bulb temperature (°F or °C)
-    rh_label_rh_percents = [10, 20, 30, 40, 50, 60, 70]  # List of RH% values to label (e.g., [40, 45, 50])
-    
-    for rh_percent in rh_label_rh_percents:
-        if tdb_min <= rh_label_dry_bulb <= tdb_max:
-            try:
-                # Calculate Y-coordinate (humidity ratio) at intersection of DB line and RH curve
-                w = psy.GetHumRatioFromRelHum(rh_label_dry_bulb, rh_percent/100, pressure_psia)
-                if w_min <= w <= w_max:
-                    ax.text(rh_label_dry_bulb, w, f'{rh_percent}%',# RH', 
-                           fontsize=12, fontweight='bold', rotation=45, ha='center', va='center',
-                           color='blue')
-            except:
-                pass
-    
-    # Add constant wet bulb lines
-    if is_si:
-        twb_range = range(5, 33, 5)  # 5 to 32°C in steps of 5
-    else:
-        twb_range = range(10, 90, 5)  # 10 to 90°F in steps of 5
-    for twb in twb_range:
-        w_twb = []
-        tdb_twb = []
-        for t in np.linspace(tdb_min, tdb_max, 100):
-            try:
-                w = psy.GetHumRatioFromTWetBulb(t, twb, pressure_psia)
-                if 0 <= w <= w_max:
-                    w_twb.append(w)
-                    tdb_twb.append(t)
-            except:
-                continue
-        if w_twb:
-            ax.plot(tdb_twb, w_twb, 'g-', alpha=0.7, linewidth=1.0,
-                   label=f'Wet Bulb Temperature Lines ({temp_unit})' if twb == 10 else None)
-            if tdb_twb:
-                # Position label at 3% of original coordinates (slightly left and up)
-                ax.text(tdb_twb[0] * 0.97, w_twb[0] * 1.03, f'{twb}{temp_unit}', 
-                       fontsize=12, fontweight='bold', color='green',
-                       rotation=-45, ha='right')
-    
-    # Constant enthalpy lines — scan full tdb range, no heuristic start
-    if is_si:
-        h_range = range(10, 135, 5)   # 10–130 kJ/kg
-        h_unit  = 'kJ/kg'
-    else:
-        h_range = range(5, 60, 5)     # 5–55 BTU/lb
-        h_unit  = 'BTU/lb'
+    on_chart = w_sat <= w_max
 
-    for h in h_range:
-        _h_psy = h * 1000 if is_si else h  # psychrolib SI needs J/kg
-        w_h, tdb_h = [], []
-        for t in np.linspace(tdb_min, tdb_max, 300):
-            try:
-                w = psy.GetHumRatioFromEnthalpyAndTDryBulb(_h_psy, t)
-                if w_min <= w <= w_max:
-                    w_h.append(w)
-                    tdb_h.append(t)
-            except:
+    def t_on_curve(w_):
+        """Dry bulb where the saturation curve has humidity ratio w_ (w rises with t)."""
+        return float(np.interp(w_, w_sat, tdb_sat))
+
+    t_sat_top = t_on_curve(w_max) if not on_chart.all() else tdb_max  # curve meets the top edge
+
+    # Temperatures where a callout sits just outside the curve (T2s and dew points)
+    busy = []
+    for t1, wb1, t2 in designs:
+        if t1 is not None and wb1 is not None:
+            busy.append(calculate_point_data(t1, wb1, p)[3])
+            if t2 is not None:
+                busy.append(t2)
+
+    # ---- Relative humidity lines, every 10 % ----
+    t_grid = np.linspace(tdb_min, tdb_max, 300)
+    for rh in range(10, 100, 10):
+        w_grid = np.array([psy.GetHumRatioFromRelHum(t, rh / 100, p) for t in t_grid])
+        inside = w_grid <= w_max
+        tt, ww = list(t_grid[inside]), list(w_grid[inside])
+        if inside.any() and not inside.all():  # end exactly on the top edge
+            tt.append(float(np.interp(w_max, w_grid, t_grid)))
+            ww.append(w_max)
+        if len(tt) > 1:
+            ax.plot(tt, ww, 'b-', alpha=0.7, linewidth=1.0,
+                    label='Relative Humidity Lines (%)' if rh == 10 else None)
+    t_rh_label = tdb_min + 0.86 * span  # RH numbers in a column near the right side
+    for rh in (10, 20, 30, 40, 50, 60, 70):
+        w_ = psy.GetHumRatioFromRelHum(t_rh_label, rh / 100, p)
+        if w_min <= w_ <= w_max:
+            ax.text(t_rh_label, w_, f'{rh}%', fontsize=12, fontweight='bold', rotation=45,
+                    ha='center', va='center', color='blue')
+
+    # ---- Wet bulb lines, numbered on the saturation curve (Tdb = Twb there) ----
+    twb_top = t_on_curve(0.95 * w_max) if w_sat[-1] > 0.95 * w_max else tdb_max
+    twb_range = list(range(int(5 * np.ceil(tdb_min / 5)), int(twb_top) + 1, 5))
+    for i, twb_line in enumerate(twb_range):
+        tt = np.linspace(twb_line, tdb_max, 100)
+        ww = np.array([psy.GetHumRatioFromTWetBulb(t, twb_line, p) for t in tt])
+        keep = (ww >= w_min) & (ww <= w_max)
+        if keep.sum() < 2:
+            continue
+        ax.plot(tt[keep], ww[keep], 'g-', alpha=0.7, linewidth=1.0,
+                label=f'Wet Bulb Temperature Lines ({temp_unit})' if i == 0 else None)
+        if keep[0] and all(abs(twb_line - b) > 2.5 for b in busy):  # skip where a callout sits
+            ax.annotate(f'{twb_line}', xy=(tt[0], ww[0]), xytext=(-3, 3), textcoords='offset points',
+                        fontsize=12, fontweight='bold', color='green', rotation=-45, ha='right', va='bottom')
+
+    # ---- Enthalpy lines: each starts a fixed distance outside the saturation curve, so the
+    # numbered ends form an enthalpy scale off the curve. Range follows the visible curve. ----
+    h_unit, h_title = 'BTU/lb', 'ENTHALPY - BTU/lb'
+    sat_t = tdb_sat[on_chart]
+    sat_h = np.array([psy.GetSatAirEnthalpy(t, p) for t in sat_t])  # rises with t
+    scale_gap = 0.10 * span  # room between curve and scale for the wet bulb title
+    termination_points = []
+    first = True
+    if len(sat_h) > 1:
+        for h in range(5 * int(sat_h[0] // 5 + 1), int(sat_h[-1]) + 1, 5):
+            t_start = max(tdb_min, float(np.interp(h, sat_h, sat_t)) - scale_gap)
+            tt = np.linspace(t_start, tdb_max, 100)
+            ww = np.array([psy.GetHumRatioFromEnthalpyAndTDryBulb(h, t) for t in tt])
+            keep = (ww >= w_min) & (ww <= w_max)
+            if keep.sum() < 2:
                 continue
-        if len(w_h) >= 2:
-            ax.plot(tdb_h, w_h, color='#C0392B', alpha=0.55, linewidth=0.8,
-                   label=f'Enthalpy ({h_unit})' if h == list(h_range)[0] else None)
-            # Label at the left-most visible point
-            ax.text(tdb_h[0], w_h[0], f'{h}', fontsize=9, fontweight='bold',
-                   color='#C0392B', va='bottom')
-    
-    # Add dew point lines with secondary y-axis on right - terminate at saturation line from right
+            ax.plot(tt[keep], ww[keep], 'r-', alpha=0.6, linewidth=0.8,
+                    label=f'Enthalpy Lines ({h_unit})' if first else None)
+            first = False
+            # Numbered only if the line reaches the scale (not cut by the top or left edge)
+            if keep[0] and t_start > tdb_min:
+                termination_points.append((tt[0], ww[0]))
+                ax.annotate(f'{h}', xy=(tt[0], ww[0]), xytext=(-4, 4), textcoords='offset points',
+                            ha='right', va='bottom', fontsize=12, fontweight='bold', color='red')
+    if len(termination_points) > 1:
+        ax.plot(*zip(*termination_points), 'r-', linewidth=1.2, alpha=0.8)  # the scale line
+
+    # ---- Dew point lines (horizontal, from the curve where Tdb = Tdp) + magenta axis ----
     if show_dew_point:
-        # Create secondary y-axis for dew point temperature
         ax2 = ax.twinx()
         ax2.set_ylim(w_min, w_max)
-        # Move dew point axis to right side, offset outward to avoid overlap
-        ax2.yaxis.tick_right()
-        ax2.yaxis.set_label_position('right')
-        # Hide top, bottom, and left spines, but show right spine for dew point axis
-        ax2.spines['top'].set_visible(False)
-        ax2.spines['bottom'].set_visible(False)
-        ax2.spines['left'].set_visible(False)
-        # Show right spine and color it magenta to match dew point lines
-        # Offset the spine outward to create a separate visible axis line
-        ax2.spines['right'].set_visible(True)
+        for side in ('top', 'bottom', 'left'):
+            ax2.spines[side].set_visible(False)
         ax2.spines['right'].set_color('magenta')
         ax2.spines['right'].set_linewidth(2)
-        ax2.spines['right'].set_position(('outward', 100))  # Offset 100 points outward to avoid overlap
-        # Position ticks to align with the offset spine
-        # Color ticks and labels magenta to match dew point lines
-        # Set tick direction to 'out' so they extend from the spine
-        ax2.tick_params(axis='y', which='major', pad=10, colors='magenta', direction='out', length=4)
-        
-        # Calculate dew point temperature range from humidity ratio range
-        dew_point_labels = []
-        dew_point_positions = []
-        
-        # Add constant dew point lines (horizontal lines terminating at saturation line from right)
-        if is_si:
-            tdp_range = range(0, 56, 5)  # 0 to 55°C in steps of 5
-        else:
-            tdp_range = range(10, 91, 5)  # 10 to 90°F in steps of 5
-        
-        for tdp in tdp_range:
-            try:
-                # Calculate humidity ratio at saturation (dew point = dry bulb at saturation)
-                w_dp = psy.GetHumRatioFromTWetBulb(tdp, tdp, pressure_psia)
-                if w_min <= w_dp <= w_max:
-                    # Find where this horizontal line intersects saturation curve
-                    # For horizontal line at w_dp, find tdb where saturation line has w_dp
-                    tdb_intersect = None
-                    for i, (t_sat, w_sat_val) in enumerate(zip(tdb_sat, w_sat)):
-                        if not np.isnan(w_sat_val) and abs(w_sat_val - w_dp) < 0.0001:
-                            tdb_intersect = t_sat
-                            break
-                        # Interpolate if needed
-                        if i > 0 and not np.isnan(w_sat_val) and not np.isnan(w_sat[i-1]):
-                            if (w_sat[i-1] <= w_dp <= w_sat_val) or (w_sat_val <= w_dp <= w_sat[i-1]):
-                                # Linear interpolation
-                                tdb_intersect = tdb_sat[i-1] + (tdb_sat[i] - tdb_sat[i-1]) * \
-                                              (w_dp - w_sat[i-1]) / (w_sat_val - w_sat[i-1])
-                                break
-                    
-                    # Draw horizontal line from right edge to saturation intersection
-                    if tdb_intersect is not None and tdb_intersect <= tdb_max:
-                        ax.plot([tdb_intersect, tdb_max], [w_dp, w_dp], 'm-', alpha=0.5, linewidth=0.8,
-                               label=f'Dew Point Lines ({temp_unit})' if tdp == tdp_range[0] else None)
-                    else:
-                        # If no intersection found, draw full width
-                        ax.plot([tdb_min, tdb_max], [w_dp, w_dp], 'm-', alpha=0.5, linewidth=0.8,
-                               label=f'Dew Point Lines ({temp_unit})' if tdp == tdp_range[0] else None)
-                    
-                    # Store for secondary axis labels (without unit suffix)
-                    dew_point_labels.append(f'{tdp}')
-                    dew_point_positions.append(w_dp)
-            except:
+        ax2.spines['right'].set_position(('outward', 100))  # outside the humidity ratio axis
+        ax2.tick_params(axis='y', pad=10, colors='magenta', direction='out', length=4)
+        tdp_top = t_on_curve(w_max) if w_sat[-1] > w_max else tdb_max
+        tick_w, tick_lab = [], []
+        for tdp in range(int(5 * np.ceil(tdb_min / 5)), int(tdp_top) + 1, 5):
+            w_dp = psy.GetHumRatioFromTWetBulb(tdp, tdp, p)
+            if not (w_min <= w_dp <= w_max):
                 continue
-        
-        # Set secondary y-axis labels for dew point temperature
-        if dew_point_positions:
-            # Create tick positions and labels - color label magenta to match dew point lines
-            ax2.set_ylabel('DEW POINT TEMPERATURE - ' + temp_unit, fontsize=12, fontweight='bold', color='magenta')
-            ax2.set_yticks(dew_point_positions)
-            ax2.set_yticklabels(dew_point_labels, fontsize=9)
-    
-    # Plot weather data colored by hours per 2D bin (DB and WB)
-    valid_data = weather_data.dropna(subset=['Tdb_plot', 'Twb_plot', 'humidity_ratio']).copy()
-    if not valid_data.empty:
-        # Bin by both dry bulb and wet bulb temperature
-        if bin_size_db is None:
-            bin_size_db = 2.0 if is_si else 3.6
-        if bin_size_wb is None:
-            bin_size_wb = 2.0 if is_si else 3.6
-        tdb_bins = pd.cut(valid_data['Tdb_plot'],
-                         bins=np.arange(tdb_min, tdb_max + bin_size_db, bin_size_db),
-                         include_lowest=True)
-        twb_bins = pd.cut(valid_data['Twb_plot'],
-                         bins=np.arange(tdb_min, tdb_max + bin_size_wb, bin_size_wb),
-                         include_lowest=True)
+            ax.plot([tdp, tdb_max], [w_dp, w_dp], 'm-', alpha=0.5, linewidth=0.8,
+                    label=f'Dew Point Lines ({temp_unit})' if not tick_w else None)
+            if not tick_w or w_dp - tick_w[-1] > 0.012 * (w_max - w_min):  # skip crowded ticks
+                tick_w.append(w_dp)
+                tick_lab.append(f'{tdp}')
+        if tick_w:
+            ax2.set_ylabel(f'DEW POINT TEMPERATURE - {temp_unit}', fontsize=12, fontweight='bold', color='magenta')
+            ax2.set_yticks(tick_w)
+            ax2.set_yticklabels(tick_lab, fontsize=9)
 
-        # Count hours per 2D bin (DB x WB combination)
-        valid_data['db_bin'] = tdb_bins
-        valid_data['wb_bin'] = twb_bins
-        bin_counts = valid_data.groupby(['db_bin', 'wb_bin'], observed=True).size()
+    # ---- Weather hours, coloured by hours in the same dry bulb x wet bulb bin ----
+    if tdb.size:
+        bins = pd.DataFrame({'db': np.floor(tdb / (bin_size_db or 3.6)),
+                             'wb': np.floor(twb / (bin_size_wb or 3.6)), 'n': 1})
+        hours = bins.groupby(['db', 'wb'])['n'].transform('size').to_numpy()
+        cmap = LinearSegmentedColormap.from_list('traffic_light', ['green', 'yellow', 'red'], N=256)
+        scatter = ax.scatter(tdb, w, c=hours, cmap=cmap, vmin=0, vmax=hours.max(),
+                             s=scatter_dot_size, alpha=0.7, edgecolors='none', zorder=1)
+        cax = ax.inset_axes([0.02, 0.955, 0.28, 0.018])  # colour bar in the empty top-left corner
+        cbar = fig.colorbar(scatter, cax=cax, orientation='horizontal')
+        cbar.set_label('Hours per bin', fontsize=12, fontweight='bold', labelpad=2)
+        cbar.ax.xaxis.set_label_position('top')
+        cbar.ax.tick_params(labelsize=10)
 
-        # Create mapping dictionary from (db_bin, wb_bin) tuple to count
-        bin_to_count = {}
-        for idx, count in bin_counts.items():
-            bin_to_count[idx] = int(count)
+    # ---- Design points, cooling paths and callouts ----
+    offset_x, offset_y = 0.05 * span, 0.05 * (w_max - w_min)
 
-        # Map each point to its 2D bin's hour count
-        hours_in_bin = np.array([bin_to_count.get((db_bin, wb_bin), 0)
-                                 for db_bin, wb_bin in zip(tdb_bins, twb_bins)])
+    def callout(text, xy, color, dx, dy, ha='left'):
+        """Boxed label at (dx, dy) data units from the point, with an arrow to it."""
+        ax.annotate(text, xy=xy, xytext=(xy[0] + dx, xy[1] + dy), ha=ha, fontsize=11,
+                    fontweight='bold', color=color, zorder=20,
+                    bbox=dict(boxstyle='round,pad=0.5', facecolor='white', edgecolor=color, linewidth=2),
+                    arrowprops=dict(arrowstyle='->', color=color, lw=3))
 
-        # Normalize hours for color intensity (darker = more hours)
-        max_hours = float(bin_counts.max()) if len(bin_counts) > 0 else 1
-        if max_hours > 0:
-            from matplotlib.colors import LinearSegmentedColormap
-            # Green (rare) → yellow → red (frequent) — traffic signal density
-            density_cmap = LinearSegmentedColormap.from_list(
-                'density_traffic', ['#00AA44', '#FFDD00', '#CC2200'], N=256)
-            # Small, semi-transparent dots: each hourly point is visible individually;
-            # dense areas appear darker by natural alpha stacking, not by collapsing to a patch
-            scatter = ax.scatter(valid_data['Tdb_plot'], valid_data['humidity_ratio'],
-                               c=hours_in_bin, cmap=density_cmap, vmin=1, vmax=max_hours,
-                               s=4, alpha=0.4, edgecolors='none', zorder=1)
+    def t1_callout(t1, wb1, w1, desc, color):
+        label = f'Tdb={t1:.1f}{temp_unit}\nTwb={wb1:.1f}{temp_unit}'
+        label = f'{desc}\n{label}' if desc else label
+        callout(label, (t1, w1), color, offset_x, offset_y)  # up-right at 45°
 
-            # Colorbar on the left side, half height
-            cbar = plt.colorbar(scatter, ax=ax, pad=0.15, location='left', shrink=0.5)
-            cbar.set_label('Hours per Bin', fontsize=10, fontweight='bold')
-            cbar.ax.tick_params(labelsize=9)
-    
-    # Add T1 and T2 points with callouts
-    def plot_point_with_callout(tdb, twb, w, description=None, color='red', show_tdb_only=False):
-        """Plot a point and add callout label with description"""
-        if tdb is None or w is None:
-            return
-        
-        try:
-            # Plot point
-            ax.scatter(tdb, w, s=150, color=color, edgecolors='black', linewidth=2.5, zorder=10)
-            # Create description text - only show user description
-            if show_tdb_only:
-                # For T2: only show dry bulb temperature
-                label_text = f'{tdb:.1f}{temp_unit}'
-                if description:
-                    label_text = f'{description}\n{label_text}'
-            else:
-                # For T1: only show user description (no labels)
-                # Skip callout if no description provided
-                if not description:
-                    return
-                label_text = description
-            
-            # Add callout with arrow only if we have text to show
-            if label_text:
-                offset_x = (tdb_max - tdb_min) * 0.05
-                offset_y = (w_max - w_min) * 0.05
-                ax.annotate(label_text, xy=(tdb, w), xytext=(tdb + offset_x, w + offset_y),
-                           fontsize=12, fontweight='bold', color=color,
-                           bbox=dict(boxstyle='round,pad=0.5', facecolor='white', edgecolor=color, linewidth=2.5),
-                           arrowprops=dict(arrowstyle='->', color=color, lw=2.5))
-        except:
-            pass
-    
-    # Helper function to plot cooling path
-    def plot_cooling_path(T1_tdb, T1_twb, T2_tdb, color, path_name, T1_description=None):
-        """Plot cooling path: T1 → Dew Point → T2"""
-        try:
-            T1_data = calculate_point_data(T1_tdb, T1_twb, pressure_psia)
-            if not T1_data:
-                return
-            
-            T1_tdb_val, T1_twb_val, T1_w, T1_dp = T1_data
-            
-            # Check bounds
-            if not (w_min <= T1_w <= w_max and tdb_min <= T1_tdb_val <= tdb_max):
-                return
-            
-            # Calculate dew point position
-            T1_dp_w = psy.GetHumRatioFromTWetBulb(T1_dp, T1_dp, pressure_psia)
-            T1_dp_tdb = T1_dp
-            if not (w_min <= T1_dp_w <= w_max and tdb_min <= T1_dp_tdb <= tdb_max):
-                return
-            
-            # Calculate T2 position
-            T2_tdb_val = T2_tdb
-            if T2_tdb < T1_dp:
-                # T2 < dew point: T2 is on saturation line
-                try:
-                    T2_w = psy.GetHumRatioFromTWetBulb(T2_tdb, T2_tdb, pressure_psia)
-                except:
-                    print(f"Error calculating T2_w for T2={T2_tdb}, T1_dp={T1_dp}")
-                    return
-            else:
-                # T2 > dew point: T2 is on horizontal line (constant humidity ratio = T1 humidity ratio)
-                T2_w = T1_w
-            
-            # Check if T2 is within reasonable bounds for plotting
-            T2_in_bounds = (tdb_min <= T2_tdb_val <= tdb_max and w_min <= T2_w <= w_max)
-            if not T2_in_bounds:
-                print(f"Warning ({path_name}): T2 ({T2_tdb_val:.1f}{temp_unit}, w={T2_w:.4f}) is outside chart bounds (tdb: {tdb_min}-{tdb_max}{temp_unit}, w: {w_min:.4f}-{w_max:.4f})")
-                # If T2 is way outside bounds, clip it to chart edge for visualization
-                if T2_tdb_val < tdb_min:
-                    print(f"  Clipping T2 from {T2_tdb_val} to {tdb_min} for visualization")
-                    T2_tdb_val = tdb_min
-                    # Recalculate T2_w at clipped position
-                    if T2_tdb < T1_dp:
-                        T2_w = psy.GetHumRatioFromTWetBulb(T2_tdb_val, T2_tdb_val, pressure_psia)
-                    else:
-                        T2_w = T1_w
-                elif T2_tdb_val > tdb_max:
-                    print(f"  Clipping T2 from {T2_tdb_val} to {tdb_max} for visualization")
-                    T2_tdb_val = tdb_max
-                    if T2_tdb < T1_dp:
-                        T2_w = psy.GetHumRatioFromTWetBulb(T2_tdb_val, T2_tdb_val, pressure_psia)
-                    else:
-                        T2_w = T1_w
-            
-            # Plot points (only if within bounds)
-            ax.scatter(T1_tdb_val, T1_w, s=150, color=color, edgecolors='black', linewidth=2.5, zorder=10)
-            ax.scatter(T1_dp_tdb, T1_dp_w, s=150, color=color, edgecolors='black', linewidth=2.5, zorder=10, marker='s')
-            # Only plot T2 point if it's within chart bounds
-            if tdb_min <= T2_tdb_val <= tdb_max and w_min <= T2_w <= w_max:
-                ax.scatter(T2_tdb_val, T2_w, s=150, color=color, edgecolors='black', linewidth=2.5, zorder=10, marker='^')
-            else:
-                print(f"  T2 point ({T2_tdb_val:.1f}{temp_unit}, w={T2_w:.4f}) outside bounds - arrows will be drawn but point not plotted")
-            
-            # Add callout at T1 showing description, db and wb
-            offset_x, offset_y = (tdb_max - tdb_min) * 0.05, (w_max - w_min) * 0.05
-            T1_label_parts = []
-            if T1_description:
-                T1_label_parts.append(T1_description)
-            T1_label_parts.append(f'Tdb={T1_tdb_val:.1f}{temp_unit}\nTwb={T1_twb_val:.1f}{temp_unit}')
-            T1_label = '\n'.join(T1_label_parts)
-            T1_callout_props = dict(fontsize=11, fontweight='bold', color=color,
-                                   bbox=dict(boxstyle='round,pad=0.5', facecolor='white', edgecolor=color, linewidth=2),
-                                   arrowprops=dict(arrowstyle='->', color=color, lw=3))
-            # For SEA (violet), place callout upward; for Customer (orange), place upward
-            T1_offset_y = offset_y if color == 'violet' else offset_y
-            ax.annotate(T1_label, xy=(T1_tdb_val, T1_w),
-                       xytext=(T1_tdb_val + offset_x, T1_w + T1_offset_y), **T1_callout_props)
-            
-            # Draw arrows using FancyArrowPatch for better visibility
-            def draw_arrow(x1, y1, x2, y2, color, linewidth=4, linestyle='--'):
-                """Helper to draw arrow between two points"""
-                # Draw line with linestyle first
-                ax.plot([x1, x2], [y1, y2], color=color, linewidth=linewidth, 
-                       linestyle=linestyle, alpha=1.0, zorder=14)
-                # Then add arrowhead
-                arrow = FancyArrowPatch((x1, y1), (x2, y2),
-                                       arrowstyle='->', color=color, 
-                                       linewidth=0,  # No line, just arrowhead
-                                       alpha=1.0, zorder=15)
-                ax.add_patch(arrow)
-            
-            # Both paths use dashed linestyle
-            linestyle = '--'
-            
-            if T2_tdb < T1_dp:
-                # T2 < dew point: T1 → Dew Point → T2 (along saturation line)
-                # Arrow 1: T1 → Dew Point (horizontal line)
-                draw_arrow(T1_tdb_val, T1_w, T1_dp_tdb, T1_dp_w, color, linestyle=linestyle)
-                # Arrow 2: Dew Point → T2 (along saturation line downward)
-                # Use max(tdb_min, T2_tdb_val) to ensure we stay within chart bounds
-                T2_clipped = max(tdb_min, T2_tdb_val)
-                sat_segment_tdb, sat_segment_w = find_saturation_segment(T1_dp_tdb, T2_clipped, tdb_sat, w_sat)
-                if len(sat_segment_tdb) > 1:
-                    # Draw entire saturation segment as one continuous dashed line
-                    ax.plot(sat_segment_tdb, sat_segment_w, color=color, linewidth=4, 
-                           linestyle=linestyle, alpha=1.0, zorder=14)
-                    # Draw to actual T2 position (may be outside bounds, but arrow will be clipped)
-                    last_sat_tdb, last_sat_w = sat_segment_tdb[0], sat_segment_w[0]
-                    # Draw connecting line to T2
-                    ax.plot([last_sat_tdb, T2_tdb_val], [last_sat_w, T2_w], color=color, 
-                           linewidth=4, linestyle=linestyle, alpha=1.0, zorder=14)
-                    # Add arrowhead at T2
-                    draw_arrow(last_sat_tdb, last_sat_w, T2_tdb_val, T2_w, color, linestyle=linestyle)
-                else:
-                    # Direct arrow if no saturation segment found
-                    draw_arrow(T1_dp_tdb, T1_dp_w, T2_tdb_val, T2_w, color, linestyle=linestyle)
-            else:
-                # T2 > dew point: T1 → T2 directly (horizontal line, constant humidity ratio)
-                draw_arrow(T1_tdb_val, T1_w, T2_tdb_val, T2_w, color, linestyle=linestyle)
-            
-            # Add callouts at dew point and T2 (thicker arrows)
-            callout_props = dict(fontsize=11, fontweight='bold', color=color,
-                                bbox=dict(boxstyle='round,pad=0.5', facecolor='white', edgecolor=color, linewidth=2),
-                                arrowprops=dict(arrowstyle='->', color=color, lw=3))
-            
-            # For SEA (violet), place all callouts upward; for Customer (orange), place upward
-            callout_offset_y = offset_y if color == 'violet' else offset_y
-            
-            # Dew point callout: tilt to the left (negative x offset)
-            ax.annotate(f'{T1_dp:.1f}{temp_unit}', xy=(T1_dp_tdb, T1_dp_w),
-                       xytext=(T1_dp_tdb - offset_x, T1_dp_w + callout_offset_y), **callout_props)
-            if tdb_min <= T2_tdb_val <= tdb_max and w_min <= T2_w <= w_max:
-                # T2 callout: same direction as dew point (tilt to the left, negative x offset)
-                ax.annotate(f'{T2_tdb:.1f}{temp_unit}', xy=(T2_tdb_val, T2_w),
-                       xytext=(T2_tdb_val - offset_x, T2_w + callout_offset_y), **callout_props)
-        except Exception as e:
-            # Debug: print error to see what's wrong
-            print(f"Error in plot_cooling_path ({path_name}): {e}")
-            import traceback
-            traceback.print_exc()
-    
-    # Plot SEA cooling path if enabled (cyan color)
-    if show_SEA_Cooling_path and T1_SEA_Tdb is not None and T1_SEA_Twb is not None and T2_SEA_Tdb is not None:
-        print(f"Plotting SEA path: T1=({T1_SEA_Tdb}, {T1_SEA_Twb}), T2={T2_SEA_Tdb}, bounds: tdb={tdb_min}-{tdb_max}, w={w_min:.4f}-{w_max:.4f}")  # Debug
-        plot_cooling_path(T1_SEA_Tdb, T1_SEA_Twb, T2_SEA_Tdb, 'blue', 'SEA', T1_SEA_description)
-    
-    # Plot Customer cooling path if enabled (orange color for good visibility with green)
-    if show_Customer_Cooling_path and T1_Customer_Tdb is not None and T1_Customer_Twb is not None and T2_Customer_Tdb is not None:
-        print(f"Plotting Customer path: T1=({T1_Customer_Tdb}, {T1_Customer_Twb}), T2={T2_Customer_Tdb}, bounds: tdb={tdb_min}-{tdb_max}, w={w_min:.4f}-{w_max:.4f}")  # Debug
-        plot_cooling_path(T1_Customer_Tdb, T1_Customer_Twb, T2_Customer_Tdb, 'orange', 'Customer', T1_Customer_description)
-    
-    # ASHRAE-style formatting
+    def check_on_chart(t1, w1, name):
+        if not (tdb_min <= t1 <= tdb_max and w_min <= w1 <= w_max):
+            raise ValueError(f"{name} T1 ({t1:.1f}{temp_unit}, w={w1:.4f}) is outside the chart range "
+                             f"(tdb {tdb_min}-{tdb_max}, w {w_min:.4f}-{w_max:.4f}); widen the range.")
+
+    def arrow(x1, y1, x2, y2, color):
+        """Dashed line with an arrowhead at the end."""
+        ax.plot([x1, x2], [y1, y2], color=color, linewidth=4, linestyle='--', zorder=14)
+        ax.add_patch(FancyArrowPatch((x1, y1), (x2, y2), arrowstyle='->', color=color, linewidth=0, zorder=15))
+
+    def plot_cooling_path(t1, wb1, t2, color, name, desc):
+        """T1 -> dew point -> T2 along the saturation curve (or T1 -> T2 if T2 stays above the dew point)."""
+        _, _, w1, dp = calculate_point_data(t1, wb1, p)
+        check_on_chart(t1, w1, name)
+        w_dp = psy.GetHumRatioFromTWetBulb(dp, dp, p)
+        below_dp = t2 < dp
+        w2 = psy.GetHumRatioFromTWetBulb(t2, t2, p) if below_dp else w1
+
+        ax.scatter(t1, w1, s=150, color=color, edgecolors='black', linewidth=2.5, zorder=10)
+        if dp >= tdb_min:
+            ax.scatter(dp, w_dp, s=150, color=color, edgecolors='black', linewidth=2.5, zorder=10, marker='s')
+        ax.scatter(t2, w2, s=150, color=color, edgecolors='black', linewidth=2.5, zorder=10, marker='^')
+
+        if below_dp:
+            arrow(t1, w1, dp, w_dp, color)  # constant humidity ratio down to the dew point
+            seg = (tdb_sat > t2) & (tdb_sat < dp)
+            st, sw = np.r_[t2, tdb_sat[seg], dp], np.r_[w2, w_sat[seg], w_dp]
+            # White underlay hides the black curve here so the path still reads as dashed
+            ax.plot(st, sw, color='white', linewidth=6, solid_capstyle='butt', zorder=13)
+            ax.plot(st, sw, color=color, linewidth=4, linestyle='--', zorder=14)
+            ax.add_patch(FancyArrowPatch((st[1], sw[1]), (st[0], sw[0]), arrowstyle='->',
+                                         color=color, linewidth=0, zorder=15))
+        else:
+            arrow(t1, w1, t2, w2, color)
+
+        t1_callout(t1, wb1, w1, desc, color)
+        if dp >= tdb_min:
+            callout(f'{dp:.1f}{temp_unit}', (dp, w_dp), color, -offset_x, offset_y)
+        if abs(t2 - dp) < 0.1 * span:  # close to the dew point callout: put T2's below-right
+            callout(f'{t2:.1f}{temp_unit}', (t2, w2), color, offset_x, -offset_y)
+        else:
+            callout(f'{t2:.1f}{temp_unit}', (t2, w2), color, -offset_x, offset_y)
+
+    def plot_t1_only(t1, wb1, desc, color, name):
+        w1 = psy.GetHumRatioFromTWetBulb(t1, wb1, p)
+        check_on_chart(t1, w1, name)
+        ax.scatter(t1, w1, s=200, color=color, edgecolors='black', linewidth=2.5, zorder=10)
+        t1_callout(t1, wb1, w1, desc, color)
+
+    def plot_axis_lines(t1, wb1, color):
+        """Vertical drop to the x axis (const Tdb) + wet-bulb diagonal up to the curve."""
+        w1 = psy.GetHumRatioFromTWetBulb(t1, wb1, p)
+        ax.plot([t1, t1], [w_min, w1], color=color, linewidth=2.5, linestyle='-.', alpha=0.65, zorder=3)
+        ax.plot([wb1, t1], [psy.GetHumRatioFromRelHum(wb1, 1.0, p), w1], color=color,
+                linewidth=2.5, linestyle='-.', alpha=0.65, zorder=3)
+
+    def plot_enthalpy_line(t1, wb1, color):
+        """Constant-enthalpy line from T1 to the saturation curve (reached at T = T1 wet bulb)."""
+        h1 = psy.GetMoistAirEnthalpy(t1, psy.GetHumRatioFromTWetBulb(t1, wb1, p))
+        tt = np.linspace(t1, wb1, 30)
+        ww = [max(psy.GetHumRatioFromEnthalpyAndTDryBulb(h1, t), 0) for t in tt]
+        ax.plot(tt, ww, color=color, linewidth=3, alpha=0.9, zorder=4,
+                label=f'Constant enthalpy through T1 ({h1:.1f} {h_unit})')
+        ax.scatter([wb1], [psy.GetHumRatioFromRelHum(wb1, 1.0, p)], color=color, s=40, zorder=5, marker='D')
+
+    def has_t2(t2, t1):
+        """T2 is drawn when set, on the chart, and at least 0.5° cooler than T1."""
+        return t2 is not None and t2 >= tdb_min and (t1 - t2) > 0.5
+
+    paths = [
+        ('SEA', T1_SEA_Tdb, T1_SEA_Twb, T2_SEA_Tdb, T1_SEA_description, 'blue',
+         show_T1_SEA_only, show_SEA_Cooling_path, show_SEA_axis_lines),
+        ('Customer', T1_Customer_Tdb, T1_Customer_Twb, T2_Customer_Tdb, T1_Customer_description, 'orange',
+         show_T1_Customer_only, show_Customer_Cooling_path, show_Customer_axis_lines),
+    ]
+    for name, t1, wb1, t2, desc, color, t1_only, show_path, axis_lines in paths:
+        if t1 is None or wb1 is None:
+            continue
+        if t1_only or not show_path or not has_t2(t2, t1):
+            plot_t1_only(t1, wb1, desc, color, name)
+        else:
+            plot_cooling_path(t1, wb1, t2, color, name, desc)
+        if show_enthalpy_line:
+            plot_enthalpy_line(t1, wb1, color)
+        if axis_lines:
+            plot_axis_lines(t1, wb1, color)
+
     ax.set_xlim(tdb_min, tdb_max)
     ax.set_ylim(w_min, w_max)
-    
-    # Axis labels — secondary unit shown via top tick axis added below
-    if is_si:
-        ax.set_xlabel('DRY BULB TEMPERATURE  °C', fontsize=13, fontweight='bold')
-        ax.set_ylabel('HUMIDITY RATIO  kg/kg dry air', fontsize=13, fontweight='bold')
-        unit_text = "SI UNITS"
-        pressure_text = f"Pressure: {pressure_Pa/1000:.1f} kPa  ({pressure_inHg:.2f} inHg)"
-    else:
-        ax.set_xlabel('DRY BULB TEMPERATURE  °F', fontsize=13, fontweight='bold')
-        ax.set_ylabel('HUMIDITY RATIO  lb/lb dry air', fontsize=13, fontweight='bold')
-        unit_text = "I-P UNITS"
-        pressure_text = f"Pressure: {pressure_inHg:.3f} inHg  ({pressure_Pa/1000:.1f} kPa)"
-    
-    # Move humidity ratio y-axis to the right side
+
+    # ---- Scale titles (angles need the final axis limits) ----
+    if len(termination_points) > 2:
+        i = len(termination_points) // 2
+        (x0, y0), (x1, y1) = ax.transData.transform([termination_points[i - 1], termination_points[i]])
+        ax.annotate(h_title, xy=termination_points[i], xytext=(-30, 30), textcoords='offset points',
+                    rotation=np.degrees(np.arctan2(y1 - y0, x1 - x0)), rotation_mode='anchor',
+                    ha='center', va='center', fontsize=12, fontweight='bold', color='red')
+
+    # Wet bulb title along the saturation curve, centred in the band between the curve and the
+    # enthalpy scale, at the widest spot that is clear of callouts.
+    def band_ends(t):
+        """Curve point at t and the scale point on the same enthalpy line, in pixels."""
+        w_c = psy.GetHumRatioFromTWetBulb(t, t, p)
+        w_s = psy.GetHumRatioFromEnthalpyAndTDryBulb(psy.GetSatAirEnthalpy(t, p), t - scale_gap)
+        return ax.transData.transform([(t, w_c), (t - scale_gap, w_s)])
+
+    def curve_dir(t):
+        """Direction of the saturation curve at t, in pixels."""
+        (x0, y0), (x1, y1) = ax.transData.transform(
+            [(u, psy.GetHumRatioFromTWetBulb(u, u, p)) for u in (t - 0.5, t + 0.5)])
+        return x1 - x0, y1 - y0
+
+    def band_width(t):
+        """Band width in pixels, measured at right angles to the curve."""
+        (cx, cy), (sx, sy) = band_ends(t)
+        tx, ty = curve_dir(t)
+        return abs(tx * (sy - cy) - ty * (sx - cx)) / np.hypot(tx, ty)
+
+    spots = [5 * k + 2.5 for k in range(int((tdb_min + scale_gap) // 5), int(twb_top // 5))
+             if tdb_min + scale_gap < 5 * k + 2.5 < twb_top - 5
+             and all(abs(5 * k + 2.5 - b) > 12 for b in busy)]
+    if spots:
+        t_lab = max(spots, key=band_width)
+        tx, ty = curve_dir(t_lab)
+        ax.annotate(f'WET BULB TEMPERATURE - {temp_unit}',
+                    xy=tuple(ax.transData.inverted().transform(band_ends(t_lab).mean(axis=0))),
+                    rotation=np.degrees(np.arctan2(ty, tx)), rotation_mode='anchor',
+                    ha='center', va='center', fontsize=12, fontweight='bold', color='green')
+
+    # ---- Axes, title, legend ----
+    ax.set_xlabel(f'DRY BULB TEMPERATURE - {temp_unit}', fontsize=14, fontweight='bold')
+    ax.set_ylabel('HUMIDITY RATIO - lb water/lb dry air', fontsize=14, fontweight='bold')
     ax.yaxis.tick_right()
     ax.yaxis.set_label_position('right')
-    
-    # ASHRAE-style title
-    title = f'PSYCHROMETRIC CHART - NORMAL TEMPERATURE {unit_text}\n'
-    _elev_str = f'{elevation_m:.0f} m' if is_si else f'{elevation_ft:.0f} ft'
-    title += f'Elevation: {_elev_str}  {pressure_text}\n'
-    title += f'{location_name}'
-    ax.set_title(title, fontsize=16, fontweight='bold', pad=20)
-    
-    # Add legend on top of curves - bigger size with units
-    ax.legend(loc='upper left', frameon=True, fancybox=True, shadow=True, fontsize=14)
+    ax.set_title(f'PSYCHROMETRIC CHART - NORMAL TEMPERATURE I-P UNITS\n'
+                 f'Elevation: {elevation_ft:.0f} ft  Barometric Pressure: {pressure_inHg:.3f} inHg\n'
+                 f'{location_name}', fontsize=16, fontweight='bold', pad=20)
+    if hours_outside:
+        ax.annotate(f'{hours_outside:,} of {tdb.size:,} weather hours fall outside the chart range and are not shown.',
+                    xy=(0, 0), xycoords='axes fraction', xytext=(0, -45), textcoords='offset points',
+                    fontsize=11, color='dimgray')
 
-    # Secondary top x-axis — IP (°F) primary on bottom, SI (°C) on top; flipped in SI mode
-    ax_top = ax.twiny()
-    ax_top.set_xlim(tdb_min, tdb_max)
-    for _sp in ['bottom', 'left', 'right']:
-        ax_top.spines[_sp].set_visible(False)
-    ax_top.spines['top'].set_linewidth(1.5)
-    ax_top.spines['top'].set_color('black')
-    if is_si:
-        # Primary bottom = °C → top shows °F
-        _f_candidates = np.arange(-20, 140, 10)
-        _c_positions = (_f_candidates - 32) * 5 / 9
-        _mask = (_c_positions >= tdb_min) & (_c_positions <= tdb_max)
-        ax_top.set_xticks(_c_positions[_mask])
-        ax_top.set_xticklabels([f'{int(v)}' for v in _f_candidates[_mask]], fontsize=9)
-        ax_top.set_xlabel('°F', fontsize=11, fontweight='bold', labelpad=6)
-    else:
-        # Primary bottom = °F → top shows °C
-        _c_candidates = np.arange(-20, 60, 5)
-        _f_positions = _c_candidates * 9 / 5 + 32
-        _mask = (_f_positions >= tdb_min) & (_f_positions <= tdb_max)
-        ax_top.set_xticks(_f_positions[_mask])
-        ax_top.set_xticklabels([f'{int(v)}' for v in _c_candidates[_mask]], fontsize=9)
-        ax_top.set_xlabel('°C', fontsize=11, fontweight='bold', labelpad=6)
-
-    # Professional grid - both dry bulb and humidity ratio lines truncated at saturation
-    ax.set_xticks(np.arange(tdb_min, tdb_max + 1, 5))  # Every 5°F
-    ax.set_yticks(np.arange(w_min, w_max + 0.001, 0.01))  # Every 0.01 humidity ratio
-    # Disable automatic grid - we'll draw manually
+    # ---- Grid, cut at the saturation curve ----
+    x_ticks = np.arange(5 * np.ceil(tdb_min / 5), tdb_max + 1e-9, 5)
+    w_ticks = np.arange(w_min, w_max + 1e-9, 0.01)
+    ax.set_xticks(x_ticks)
+    ax.set_yticks(w_ticks)
     ax.grid(False)
-    
-    # Manually draw dry bulb grid lines truncated at saturation line
-    for t_grid in np.arange(tdb_min, tdb_max + 1, 5):  # Every 5°F
-        try:
-            # Find humidity ratio at saturation for this temperature
-            w_at_sat = psy.GetHumRatioFromTWetBulb(t_grid, t_grid, pressure_psia)
-            if w_min <= w_at_sat <= w_max:
-                # Draw vertical line from bottom to saturation line
-                ax.plot([t_grid, t_grid], [w_min, w_at_sat], 
-                       'gray', alpha=0.6, linewidth=0.8, linestyle='-')
-        except:
-            continue
-    
-    # Manually draw humidity ratio grid lines truncated at saturation line
-    for w_grid in np.arange(w_min, w_max + 0.001, 0.01):  # Every 0.01 humidity ratio
-        # Find where this horizontal line intersects saturation curve
-        tdb_intersect = None
-        for i, (t_sat, w_sat_val) in enumerate(zip(tdb_sat, w_sat)):
-            if not np.isnan(w_sat_val) and abs(w_sat_val - w_grid) < 0.0001:
-                tdb_intersect = t_sat
-                break
-            # Interpolate if needed
-            if i > 0 and not np.isnan(w_sat_val) and not np.isnan(w_sat[i-1]):
-                if (w_sat[i-1] <= w_grid <= w_sat_val) or (w_sat_val <= w_grid <= w_sat[i-1]):
-                    # Linear interpolation
-                    tdb_intersect = tdb_sat[i-1] + (tdb_sat[i] - tdb_sat[i-1]) * \
-                                  (w_grid - w_sat[i-1]) / (w_sat_val - w_sat[i-1])
-                    break
-        
-        # Draw horizontal line from right edge to saturation intersection
-        if tdb_intersect is not None and tdb_intersect <= tdb_max:
-            ax.plot([tdb_intersect, tdb_max], [w_grid, w_grid], 
-                   'gray', alpha=0.6, linewidth=0.8, linestyle='-')
-        else:
-            # If no intersection found (above saturation), draw full width
-            ax.plot([tdb_min, tdb_max], [w_grid, w_grid], 
-                   'gray', alpha=0.6, linewidth=0.8, linestyle='-')
-    ax.set_facecolor('white')
-    
-    # Add border - hide left spine where saturation line forms boundary, clip top spine
-    # Find where saturation line reaches top (w_max)
-    sat_top_tdb = tdb_max  # Default to right edge
-    for i, (t, w) in enumerate(zip(tdb_sat, w_sat)):
-        if not np.isnan(w) and w >= w_max * 0.99:  # Close to top
-            sat_top_tdb = t
-            break
-    
-    # Hide left spine and full top spine
+    first = True
+    for t_g in x_ticks:  # dry bulb lines: bottom edge up to the curve (or the top edge)
+        w_top = psy.GetHumRatioFromTWetBulb(t_g, t_g, p)
+        if w_top >= w_min:
+            ax.plot([t_g, t_g], [w_min, min(w_top, w_max)], 'gray', alpha=0.6, linewidth=0.8,
+                    label=f'Dry Bulb Temperature Lines ({temp_unit})' if first else None)
+            first = False
+    for w_g in w_ticks:  # humidity ratio lines: from the curve to the right edge
+        if w_g >= w_sat[-1]:
+            continue  # line would be entirely left of the curve
+        t_start = tdb_min if w_g <= w_sat[0] else t_on_curve(w_g)
+        ax.plot([t_start, tdb_max], [w_g, w_g], 'gray', alpha=0.6, linewidth=0.8)
+
+    # Border: the saturation curve is the left boundary; top edge only right of the curve
     ax.spines['left'].set_visible(False)
     ax.spines['top'].set_visible(False)
-    # Draw top spine segment only from saturation line to right edge
-    ax.plot([sat_top_tdb, tdb_max], [w_max, w_max], 'k-', linewidth=2, clip_on=False)
-    ax.spines['right'].set_linewidth(2)
-    ax.spines['right'].set_color('black')
-    ax.spines['bottom'].set_linewidth(2)
-    ax.spines['bottom'].set_color('black')
-    
-    # Save chart
-    if output_file is None:
-        import time
-        output_file = f"psychrometric_chart_{int(time.time())}.png"
-    
-    from io import BytesIO
+    ax.plot([t_sat_top, tdb_max], [w_max, w_max], 'k-', linewidth=2, clip_on=False)
+    for side in ('right', 'bottom'):
+        ax.spines[side].set_linewidth(2)
+        ax.spines[side].set_color('black')
+
+    # Legend last, so it includes the grid lines; top-left corner under the colour bar
+    ax.legend(loc='upper left', bbox_to_anchor=(0.005, 0.90), frameon=True, fancybox=True,
+              framealpha=0.95, fontsize=12)
+
     plt.tight_layout()
     buf = BytesIO()
-    plt.savefig(buf, format="png", dpi=150, bbox_inches='tight')
-    buf.seek(0)
-    plot_bytes = buf.read()
-    plt.close()
-    return {"plot_bytes": plot_bytes}
-
-def load_weather_file(file_path: str) -> pd.DataFrame:
-    """Load weather data from CSV file"""
-    df = pd.read_csv(file_path)
-    return normalize_weather_columns(df)
-
+    fig.savefig(buf, format="png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
+    return {"plot_bytes": buf.getvalue()}
