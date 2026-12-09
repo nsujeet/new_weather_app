@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const inputStyle: React.CSSProperties = {
   width: "100%", padding: "9px 12px", borderRadius: 8, boxSizing: "border-box",
@@ -17,6 +17,25 @@ function GoogleIcon() {
   );
 }
 
+function MicrosoftIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 21 21">
+      <rect x="1"  y="1"  width="9" height="9" fill="#f25022"/>
+      <rect x="11" y="1"  width="9" height="9" fill="#7fba00"/>
+      <rect x="1"  y="11" width="9" height="9" fill="#00a4ef"/>
+      <rect x="11" y="11" width="9" height="9" fill="#ffb900"/>
+    </svg>
+  );
+}
+
+const oauthButtonStyle: React.CSSProperties = {
+  display: "flex", alignItems: "center", justifyContent: "center", gap: 10,
+  padding: "10px 0", borderRadius: 8, marginBottom: 10,
+  border: "1px solid var(--wa-border-2)", background: "var(--wa-surface-2)",
+  color: "var(--wa-text)", fontSize: 13, fontWeight: 500, textDecoration: "none",
+  transition: "border-color 0.15s",
+};
+
 interface Props {
   apiBase: string;
   onLogin: (email: string) => void;
@@ -27,6 +46,14 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
   const [password, setPassword] = useState("");
   const [error,    setError]    = useState("");
   const [loading,  setLoading]  = useState(false);
+  const [providers, setProviders] = useState({ google: true, microsoft: false });
+
+  useEffect(() => {
+    fetch(`${apiBase}/auth/providers`, { credentials: "include" })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d) setProviders({ google: !!d.google, microsoft: !!d.microsoft }); })
+      .catch(() => {});
+  }, [apiBase]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,21 +90,31 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
           Sign in to continue
         </p>
 
-        <a
-          href={`${apiBase}/auth/login`}
-          style={{
-            display: "flex", alignItems: "center", justifyContent: "center", gap: 10,
-            padding: "10px 0", borderRadius: 8, marginBottom: 20,
-            border: "1px solid var(--wa-border-2)", background: "var(--wa-surface-2)",
-            color: "var(--wa-text)", fontSize: 13, fontWeight: 500, textDecoration: "none",
-            transition: "border-color 0.15s",
-          }}
-          onMouseEnter={e => (e.currentTarget.style.borderColor = "var(--wa-accent)")}
-          onMouseLeave={e => (e.currentTarget.style.borderColor = "var(--wa-border-2)")}
-        >
-          <GoogleIcon />
-          Continue with Google
-        </a>
+        {providers.google && (
+          <a
+            href={`${apiBase}/auth/login`}
+            style={oauthButtonStyle}
+            onMouseEnter={e => (e.currentTarget.style.borderColor = "var(--wa-accent)")}
+            onMouseLeave={e => (e.currentTarget.style.borderColor = "var(--wa-border-2)")}
+          >
+            <GoogleIcon />
+            Continue with Google
+          </a>
+        )}
+
+        {providers.microsoft && (
+          <a
+            href={`${apiBase}/auth/microsoft/login`}
+            style={oauthButtonStyle}
+            onMouseEnter={e => (e.currentTarget.style.borderColor = "var(--wa-accent)")}
+            onMouseLeave={e => (e.currentTarget.style.borderColor = "var(--wa-border-2)")}
+          >
+            <MicrosoftIcon />
+            Continue with Microsoft
+          </a>
+        )}
+
+        <div style={{ height: 10 }} />
 
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
           <div style={{ flex: 1, height: 1, background: "var(--wa-border)" }} />

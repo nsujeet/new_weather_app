@@ -1,9 +1,12 @@
 """
-api/auth_routes.py — Google OAuth2 login/callback/me/logout endpoints.
+api/auth_routes.py — Google + Microsoft OAuth2 login/callback/me/logout endpoints.
 
 Flow:
-  GET /api/auth/login    → redirect to Google OAuth consent page
-  GET /api/auth/callback → exchange code, set session cookie, redirect to /
+  GET /api/auth/providers       → {"google": bool, "microsoft": bool}
+  GET /api/auth/login           → redirect to Google OAuth consent page
+  GET /api/auth/microsoft/login → redirect to Microsoft (Entra ID) sign-in page
+  GET /api/auth/callback        → exchange code (Google or Microsoft, chosen by
+                                  the "state" prefix), set session cookie, redirect to /
   GET /api/auth/me       → return {email} or 401
   GET /api/auth/logout   → clear cookie + session, redirect to /
 """
@@ -11,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -33,6 +37,33 @@ _AUTH_URL  = "https://accounts.google.com/o/oauth2/v2/auth"
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
 _INFO_URL  = "https://www.googleapis.com/oauth2/v3/userinfo"
 
+# ── Microsoft (Entra ID / Azure AD) ───────────────────────────────
+#   MICROSOFT_CLIENT_ID      — Application (client) ID
+#   MICROSOFT_CLIENT_SECRET  — client secret *Value*
+#   MICROSOFT_TENANT_ID      — tenant ID/domain for single-tenant apps, or
+#                              "organizations" / "consumers"; default "common"
+# Microsoft uses the same callback URL as Google (/api/auth/callback), so only
+# one redirect URI has to be registered. The OAuth "state" starts with "ms."
+# so the callback knows which provider to exchange the code with.
+_MS_SCOPE    = "openid email profile User.Read"
+_MS_INFO_URL = "https://graph.microsoft.com/v1.0/me"
+_MS_STATE_PREFIX = "ms."
+
+
+def _ms_config() -> dict | None:
+    client_id     = os.getenv("MICROSOFT_CLIENT_ID", "").strip()
+    client_secret = os.getenv("MICROSOFT_CLIENT_SECRET", "").strip()
+    if not (client_id and client_secret):
+        return None
+    tenant = os.getenv("MICROSOFT_TENANT_ID", "").strip() or "common"
+    base = f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0"
+    return {
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "auth_url": f"{base}/authorize",
+        "token_url": f"{base}/token",
+    }
+
 
 def _redirect_uri(request: Request) -> str:
     override = os.getenv("REDIRECT_URI", "")
@@ -43,6 +74,55 @@ def _redirect_uri(request: Request) -> str:
     proto = request.headers.get("x-forwarded-proto", request.url.scheme)
     host  = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
     return f"{proto}://{host}/api/auth/callback"
+
+
+@router.get("/providers")
+def providers():
+    return {"google": bool(get_google_creds()), "microsoft": bool(_ms_config())}
+
+
+@router.get("/microsoft/login")
+def microsoft_login(request: Request):
+    ms = _ms_config()
+    if not ms:
+        raise HTTPException(status_code=503, detail="Microsoft login not configured")
+
+    from authlib.integrations.requests_client import OAuth2Session
+    oauth = OAuth2Session(
+        client_id=ms["client_id"],
+        redirect_uri=_redirect_uri(request),
+        scope=_MS_SCOPE,
+    )
+    auth_url, _ = oauth.create_authorization_url(
+        ms["auth_url"],
+        state=_MS_STATE_PREFIX + secrets.token_urlsafe(16),
+        response_mode="query",
+        prompt="select_account",
+    )
+    return RedirectResponse(auth_url)
+
+
+def _microsoft_userinfo(request: Request, code: str) -> tuple[str, str]:
+    ms = _ms_config()
+    if not ms:
+        raise HTTPException(status_code=503, detail="Microsoft login not configured")
+
+    from authlib.integrations.requests_client import OAuth2Session
+    oauth = OAuth2Session(
+        client_id=ms["client_id"],
+        client_secret=ms["client_secret"],
+        redirect_uri=_redirect_uri(request),
+        scope=_MS_SCOPE,
+    )
+    try:
+        oauth.fetch_token(ms["token_url"], code=code, grant_type="authorization_code")
+        info = oauth.get(_MS_INFO_URL).json()
+    except Exception as e:
+        log.warning("Microsoft OAuth callback failed: %s", e)
+        raise HTTPException(status_code=400, detail=f"Authentication failed: {e}")
+    email = (info.get("mail") or info.get("userPrincipalName") or "").lower()
+    name  = info.get("displayName") or email
+    return email, name
 
 
 @router.get("/login")
@@ -61,13 +141,7 @@ def login(request: Request):
     return RedirectResponse(auth_url)
 
 
-@router.get("/callback")
-def callback(request: Request, code: str = "", error: str = ""):
-    if error:
-        raise HTTPException(status_code=400, detail=f"OAuth error: {error}")
-    if not code:
-        raise HTTPException(status_code=400, detail="Missing code")
-
+def _google_userinfo(request: Request, code: str) -> tuple[str, str]:
     creds = get_google_creds()
     if not creds:
         raise HTTPException(status_code=503, detail="Google OAuth not configured")
@@ -86,9 +160,31 @@ def callback(request: Request, code: str = "", error: str = ""):
     except Exception as e:
         log.warning("OAuth callback failed: %s", e)
         raise HTTPException(status_code=400, detail=f"Authentication failed: {e}")
+    return email, name
+
+
+@router.get("/callback")
+def callback(
+    request: Request,
+    code: str = "",
+    error: str = "",
+    error_description: str = "",
+    state: str = "",
+):
+    if error:
+        raise HTTPException(status_code=400, detail=f"OAuth error: {error_description or error}")
+    if not code:
+        raise HTTPException(status_code=400, detail="Missing code")
+
+    if state.startswith(_MS_STATE_PREFIX):
+        provider = "Microsoft"
+        email, name = _microsoft_userinfo(request, code)
+    else:
+        provider = "Google"
+        email, name = _google_userinfo(request, code)
 
     if not email:
-        raise HTTPException(status_code=400, detail="No email returned from Google")
+        raise HTTPException(status_code=400, detail=f"No email returned from {provider}")
 
     if not is_allowed(email):
         raise HTTPException(status_code=403, detail=f"Access denied for {email}")
