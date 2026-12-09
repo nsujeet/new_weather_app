@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import aeLogo from "../assets/ae-logo.svg";
 
 const inputStyle: React.CSSProperties = {
   width: "100%", padding: "9px 12px", borderRadius: 8, boxSizing: "border-box",
@@ -83,6 +84,11 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
     <div style={{ height: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--wa-bg)" }}>
       <div style={{ width: 360, padding: "40px 36px", background: "var(--wa-surface)", border: "1px solid var(--wa-border)", borderRadius: 12 }}>
 
+        <img
+          src={aeLogo} alt="Application Engineering Department" width={64} height={64}
+          style={{ display: "block", margin: "0 auto 16px", filter: "drop-shadow(0 8px 18px rgba(80, 110, 255, 0.35))" }}
+        />
+
         <h1 style={{ fontSize: 20, fontWeight: 700, color: "var(--wa-text)", margin: "0 0 6px", textAlign: "center" }}>
           Weather Analysis
         </h1>
@@ -148,6 +154,16 @@ export default function LoginScreen({ apiBase, onLogin }: Props) {
             {loading ? "Signing in…" : "Sign in"}
           </button>
         </form>
+
+        <div style={{
+          display: "flex", alignItems: "center", justifyContent: "center", gap: 7,
+          marginTop: 28, paddingTop: 18, borderTop: "1px solid var(--wa-border)",
+        }}>
+          <img src={aeLogo} alt="" width={18} height={18} />
+          <span style={{ fontSize: 10.5, color: "var(--wa-text-dim)", whiteSpace: "nowrap" }}>
+            Developed by <strong style={{ color: "var(--wa-text)", fontWeight: 600 }}>Application Engineering Department</strong>
+          </span>
+        </div>
 
       </div>
     </div>
