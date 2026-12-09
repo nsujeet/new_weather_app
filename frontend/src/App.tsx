@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import "./App.css";
-import { useStore } from "./store";
+import { useStore, useResultsStale } from "./store";
 import type { AppState } from "./store";
 import ChatPanel from "./components/ChatPanel";
 import LoginScreen from "./components/LoginScreen";
@@ -108,6 +108,7 @@ function FetchDoneCard() {
 
 function FilterDoneCard() {
   const { selectedFilter, filterScores, setStage } = useStore();
+  const stale = useResultsStale();
   if (!selectedFilter) return null;
   const score = filterScores?.find((f) => f.name === selectedFilter);
   const detail = score
@@ -116,7 +117,7 @@ function FilterDoneCard() {
   return (
     <StepDone
       label="Filter"
-      summary={[selectedFilter, detail].filter(Boolean).join(" · ")}
+      summary={[selectedFilter, detail, stale ? "⚠ inputs changed — re-run needed" : ""].filter(Boolean).join(" · ")}
       onRewind={() => setStage("filter")}
     />
   );

@@ -90,7 +90,12 @@ export interface AppState {
 
   // Process result
   processResult: ProcessResult | null;
+  /** Inputs used for processResult (see processInputsKey) — detects stale results. */
+  processInputs: string | null;
+  /** The result this one replaced, so changed values can be highlighted. */
+  prevProcessResult: ProcessResult | null;
   setProcessResult: (r: ProcessResult) => void;
+  clearPrevProcessResult: () => void;
 
   // Navigation
   stage: Stage;
@@ -139,9 +144,27 @@ const initial = {
   clipLowerDew: 5.0,
   clipUpperDew: null,
   processResult: null,
+  processInputs: null,
+  prevProcessResult: null,
   stage: "site" as Stage,
   pendingChatMessage: null,
 };
+
+/** Everything that changes what /process computes. Display-only settings
+ *  (units, ACF level) are deliberately left out. */
+export function processInputsKey(s: Pick<AppState,
+  "fetchToken" | "selectedStation" | "selectedYears" | "selectedFilter" | "excludeQualityCodes" |
+  "clipLower" | "clipUpper" | "clipLowerDew" | "clipUpperDew">): string {
+  return JSON.stringify([
+    s.fetchToken, s.selectedStation, [...s.selectedYears].sort(), s.selectedFilter,
+    [...s.excludeQualityCodes].sort(), s.clipLower, s.clipUpper, s.clipLowerDew, s.clipUpperDew,
+  ]);
+}
+
+/** True when results exist but were computed from different inputs. */
+export function useResultsStale(): boolean {
+  return useStore((s) => s.processResult != null && s.processInputs !== processInputsKey(s));
+}
 
 export const useStore = create<AppState>((set, get) => ({
   ...initial,
@@ -210,7 +233,16 @@ export const useStore = create<AppState>((set, get) => ({
   setClipLowerDew: (v) => set({ clipLowerDew: v }),
   setClipUpperDew: (v) => set({ clipUpperDew: v }),
 
-  setProcessResult: (r) => set({ processResult: r }),
+  setProcessResult: (r) => set((s) => ({
+    processResult: r,
+    processInputs: processInputsKey(s),
+    // Only compare against a previous run of the same station.
+    prevProcessResult:
+      s.processResult && s.processResult.meta?.station_id === r.meta?.station_id
+        ? s.processResult
+        : null,
+  })),
+  clearPrevProcessResult: () => set({ prevProcessResult: null }),
 
   setStage: (s) => set({ stage: s }),
   advanceTo: (s) => set({ stage: s }),

@@ -3,7 +3,7 @@
  * Mirrors Streamlit Stage 3.
  */
 import { useEffect, useState } from "react";
-import { useStore } from "../store";
+import { useStore, useResultsStale } from "../store";
 import { scoreFilters, processData } from "../api";
 import Card from "../components/Card";
 
@@ -25,6 +25,8 @@ export default function FilterStage() {
     setProcessResult, advanceTo, setStage,
   } = useStore();
 
+  const stale = useResultsStale();
+  const hasResults = useStore((s) => s.processResult != null);
   const [scoring,    setScoring]    = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error,      setError]      = useState<string | null>(null);
@@ -216,7 +218,7 @@ export default function FilterStage() {
                     </span>
                   </div>
                   {!f.error && (
-                    <div className="w-full bg-gray-100 rounded-full h-1.5">
+                    <div className="w-full rounded-full h-1.5" style={{ background: "var(--wa-border)" }}>
                       <div
                         className={`h-1.5 rounded-full ${f.coverage_pct > 80 ? "bg-green-500" : f.coverage_pct > 50 ? "bg-yellow-400" : "bg-red-400"}`}
                         style={{ width: barWidth }}
@@ -237,8 +239,22 @@ export default function FilterStage() {
         disabled={!selectedFilter || scoring || processing}
         className="wa-btn wa-btn-primary"
       >
-        {processing ? "Processing…" : selectedFilter ? `✓ Run with ${selectedFilter} →` : "Select a filter to continue"}
+        {processing
+          ? "Processing…"
+          : !selectedFilter
+            ? "Select a filter to continue"
+            : stale
+              ? `↻ Re-run with ${selectedFilter} → (inputs changed)`
+              : hasResults
+                ? `↻ Re-run with ${selectedFilter} →`
+                : `✓ Run with ${selectedFilter} →`}
       </button>
+      {stale && !processing && (
+        <p className="text-xs mt-2" style={{ color: "#f6ad55" }}>
+          Your current results were calculated with different settings. Re-run to update them;
+          values that change will be highlighted.
+        </p>
+      )}
     </Card>
   );
 }

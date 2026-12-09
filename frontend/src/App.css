@@ -299,6 +299,38 @@
 .wa-canvas .text-blue-600 { color: var(--wa-accent) !important; }
 .wa-canvas .text-blue-700 { color: var(--wa-accent) !important; }
 
+/* Light-theme classes that slipped through: hover rows, highlight cells, dark text tints */
+.wa-canvas .hover\:bg-gray-50:hover { background-color: var(--wa-surface-2) !important; }
+.wa-canvas .bg-yellow-50      { background-color: rgba(214, 158, 46, 0.14) !important; }
+.wa-canvas .text-purple-700   { color: #b794f4 !important; }
+.wa-canvas .text-emerald-700  { color: #34d399 !important; }
+.wa-canvas .text-emerald-600  { color: #6ee7b7 !important; }
+.wa-canvas .text-amber-700    { color: #f6ad55 !important; }
+.wa-canvas .text-yellow-600   { color: #ecc94b !important; }
+
+/* ── Result state: banners, stale dimming, change highlight ──── */
+.wa-banner {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border-radius: 8px; font-size: 12px; line-height: 1.5;
+}
+.wa-banner-warn { background: rgba(214, 158, 46, 0.12); border: 1px solid rgba(214, 158, 46, 0.45); color: #f6e05e; }
+.wa-banner-info { background: rgba(79, 142, 247, 0.10); border: 1px solid rgba(79, 142, 247, 0.40); color: #bcd3ff; }
+.wa-banner-btn {
+  flex-shrink: 0; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 6px;
+  border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer;
+}
+.wa-banner-btn:hover { background: rgba(255, 255, 255, 0.06); }
+
+.wa-stale { opacity: 0.45; filter: saturate(0.4); transition: opacity 0.2s; }
+
+@keyframes wa-flash { from { background-color: rgba(79, 142, 247, 0.18); } to { background-color: transparent; } }
+.wa-flash { animation: wa-flash 0.9s ease-out; border-radius: 8px; }
+
+@keyframes wa-changed { 0%, 100% { box-shadow: 0 0 0 0 rgba(246, 173, 85, 0); } 30% { box-shadow: 0 0 0 4px rgba(246, 173, 85, 0.35); } }
+.wa-changed { animation: wa-changed 1.6s ease-out 2; }
+
+@media (prefers-reduced-motion: reduce) { .wa-flash, .wa-changed { animation: none; } }
+
 /* ── Shared button styles ─────────────────────────────────────── */
 
 .wa-btn {

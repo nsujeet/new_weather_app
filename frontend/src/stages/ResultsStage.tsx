@@ -3,7 +3,7 @@
  * percentile table, yearly summary, winterization, OM section, psychro chart.
  */
 import { useState, useEffect } from "react";
-import { useStore } from "../store";
+import { useStore, useResultsStale } from "../store";
 import { getPsychroChart, getScatterData, getHeatmapData, getFreezingData, downloadResults } from "../api";
 import type { OmStat, AshraConditionResult } from "../api";
 import Card from "../components/Card";
@@ -16,11 +16,14 @@ import {
 // ── ACF config ────────────────────────────────────────────────────
 
 const ACF_OPTIONS = [
-  { label: "0.4%  (99.6th)", acf: 99.6, pct: 0.4 },
-  { label: "1%    (99th)",   acf: 99,   pct: 1   },
-  { label: "2%    (98th)",   acf: 98,   pct: 2   },
-  { label: "5%    (95th)",   acf: 95,   pct: 5   },
+  { label: "0.4%", acf: 99.6, pct: 0.4 },
+  { label: "1%",   acf: 99,   pct: 1   },
+  { label: "2%",   acf: 98,   pct: 2   },
+  { label: "5%",   acf: 95,   pct: 5   },
 ] as const;
+
+/** Hours per year a value at this exceedance level is exceeded (8760 h/yr). */
+const exceedHours = (pct: number) => Math.round(8760 * pct / 100);
 
 // ── small helpers ─────────────────────────────────────────────────
 
@@ -33,11 +36,26 @@ function MetaRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function MetricBox({ label, value }: { label: string; value: string }) {
+function MetricBox({ label, value, current, prev, sfx = "" }: {
+  label: string; value: string;
+  /** Numeric value now, and in the run this result replaced — shows "was …" when they differ. */
+  current?: number | null; prev?: number | null; sfx?: string;
+}) {
+  const changed = current != null && prev != null && Math.abs(current - prev) >= 0.05;
+  const delta = changed ? current! - prev! : 0;
   return (
-    <div style={{ background: "var(--wa-surface-2)", borderRadius: "8px", padding: "12px", textAlign: "center" }}>
+    <div
+      className={changed ? "wa-changed" : undefined}
+      style={{ background: "var(--wa-surface-2)", borderRadius: "8px", padding: "12px", textAlign: "center",
+               border: `1px solid ${changed ? "#b7791f" : "transparent"}` }}
+    >
       <p style={{ fontSize: "11px", color: "var(--wa-text-dim)", marginBottom: "4px" }}>{label}</p>
       <p style={{ fontSize: "18px", fontWeight: 700, color: "var(--wa-text)" }}>{value}</p>
+      {changed && (
+        <p style={{ fontSize: "11px", color: "#f6ad55", marginTop: "2px" }} title="Value from the previous run">
+          {delta > 0 ? "▲" : "▼"} {Math.abs(delta).toFixed(1)} · was {prev!.toFixed(1)}{sfx}
+        </p>
+      )}
     </div>
   );
 }
@@ -133,7 +151,9 @@ function AshraDetailCard({ ashraConditions, levelKey, sfx, units }: {
 // ─────────────────────────────────────────────────────────────────
 
 export default function ResultsStage() {
-  const { processResult, omResult, omLoading, omError, ashraConditions, units, setStage } = useStore();
+  const { processResult, prevProcessResult, clearPrevProcessResult,
+          omResult, omLoading, omError, ashraConditions, units, setStage } = useStore();
+  const stale = useResultsStale();
   const [acfIdx,       setAcfIdx]       = useState(1);
   const [chartSrc,     setChartSrc]     = useState<string | null>(null);
   const [chartLoading, setChartLoading] = useState(false);
@@ -197,6 +217,16 @@ export default function ResultsStage() {
   const nTwb  = getRowVal(stats, wbCol,  pct);
   const nMcwb = getRowVal(stats, mwbCol, pct);
   const nMcdb = getRowVal(stats, mdbCol, pct);
+  // Same values from the run this result replaced (null when there was none)
+  const prevStats = (((prevProcessResult?.design_conditions as Record<string, unknown> | undefined)?.Stats) ?? []) as StatsRow[];
+  const hasPrev = prevStats.length > 0;
+  const pTdb  = hasPrev ? getRowVal(prevStats, dbCol,  pct) : null;
+  const pTwb  = hasPrev ? getRowVal(prevStats, wbCol,  pct) : null;
+  const pMcwb = hasPrev ? getRowVal(prevStats, mwbCol, pct) : null;
+  const pMcdb = hasPrev ? getRowVal(prevStats, mdbCol, pct) : null;
+  const changedCount = [[nTdb, pTdb], [nTwb, pTwb], [nMcwb, pMcwb], [nMcdb, pMcdb]]
+    .filter(([a, b]) => a != null && b != null && Math.abs(a - b) >= 0.05).length;
+
   const maxDegHrsYear = qaMetrics?.max_degF_hrs_year as number | undefined;
   const totalKdegHrs  = qaMetrics?.total_kdegF_hrs   as number | undefined;
 
@@ -286,14 +316,49 @@ export default function ResultsStage() {
         </div>
       )}
 
-      {/* ── ACF selector ──────────────────────────────────────── */}
-      <Card title="Annual cumulative frequency">
-        <div className="flex flex-wrap gap-2">
+      {/* ── Stale results banner ───────────────────────────────── */}
+      {stale && (
+        <div className="wa-banner wa-banner-warn">
+          <span>⚠</span>
+          <span className="flex-1">
+            <strong>Inputs changed</strong> since these results were calculated (filter, quality codes, clipping or years).
+            The numbers below are from the previous run.
+          </span>
+          <button onClick={() => setStage("filter")} className="wa-banner-btn">Re-run →</button>
+        </div>
+      )}
+
+      {/* ── Changed-since-last-run banner ───────────────────────── */}
+      {!stale && hasPrev && changedCount > 0 && (
+        <div className="wa-banner wa-banner-info">
+          <span>↻</span>
+          <span className="flex-1">
+            <strong>Results updated.</strong> {changedCount} design value{changedCount !== 1 ? "s" : ""} changed
+            from the previous run. Changes are marked <span style={{ color: "#f6ad55" }}>▲▼ was …</span>
+          </span>
+          <button onClick={clearPrevProcessResult} className="wa-banner-btn">Dismiss</button>
+        </div>
+      )}
+      {!stale && hasPrev && changedCount === 0 && (
+        <div className="wa-banner wa-banner-info">
+          <span>✓</span>
+          <span className="flex-1">Re-run complete. Design values at {pct}% are unchanged from the previous run.</span>
+          <button onClick={clearPrevProcessResult} className="wa-banner-btn">Dismiss</button>
+        </div>
+      )}
+
+      {/* ── NOAA key metrics ───────────────────────────────────── */}
+      <div className={stale ? "wa-stale" : undefined}>
+      <Card title={`NOAA Design Conditions — ${pct}% exceedance`}>
+        {/* Annual cumulative frequency selector */}
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <span className="text-xs text-gray-500 mr-1">Annual exceedance</span>
           {ACF_OPTIONS.map((opt, i) => (
             <button
               key={opt.label}
               onClick={() => setAcfIdx(i)}
-              className={`px-3 py-1.5 rounded-full border text-sm font-medium transition-colors ${
+              title={`${opt.acf}th percentile — exceeded about ${exceedHours(opt.pct)} hours per year`}
+              className={`px-3 py-1 rounded-full border text-xs font-medium transition-colors ${
                 i === acfIdx
                   ? "bg-[#4f8ef7] text-white border-[#4f8ef7]"
                   : "bg-[#1a1d27] text-[#8b90a8] border-[#2e3148] hover:border-[#4f8ef7]"
@@ -303,15 +368,16 @@ export default function ResultsStage() {
             </button>
           ))}
         </div>
-      </Card>
-
-      {/* ── NOAA key metrics ───────────────────────────────────── */}
-      <Card title={`NOAA Design Conditions — ${pct}% exceedance`}>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-          <MetricBox label={`${pct}% Tdb`}      value={fmt1(nTdb, sfx)} />
-          <MetricBox label={`${pct}% Twb`}      value={fmt1(nTwb, sfx)} />
-          <MetricBox label="MCWB @ Tdb"          value={fmt1(nMcwb, sfx)} />
-          <MetricBox label="MCDB @ Twb"          value={fmt1(nMcdb, sfx)} />
+        <p className="text-xs text-gray-400 mb-3">
+          {pct}% = the {selAcf.acf}th percentile: these temperatures are exceeded about{" "}
+          <strong className="text-gray-600">{exceedHours(pct)} hours a year</strong> on average.
+          Lower % = more extreme, more conservative design.
+        </p>
+        <div key={pct} className="wa-flash grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+          <MetricBox label={`${pct}% Tdb`} value={fmt1(nTdb, sfx)}  current={nTdb}  prev={pTdb}  sfx={sfx} />
+          <MetricBox label={`${pct}% Twb`} value={fmt1(nTwb, sfx)}  current={nTwb}  prev={pTwb}  sfx={sfx} />
+          <MetricBox label="MCWB @ Tdb"    value={fmt1(nMcwb, sfx)} current={nMcwb} prev={pMcwb} sfx={sfx} />
+          <MetricBox label="MCDB @ Twb"    value={fmt1(nMcdb, sfx)} current={nMcdb} prev={pMcdb} sfx={sfx} />
         </div>
         {(maxDegHrsYear != null || totalKdegHrs != null) && (
           <div className="grid grid-cols-2 gap-3 mb-4">
@@ -404,6 +470,8 @@ export default function ResultsStage() {
         )}
       </Card>
 
+      </div>
+
       {/* ── ASHRAE all stations detail (collapsible) ─────────── */}
       {ashraConditions.length > 0 && (
         <AshraDetailCard
@@ -426,7 +494,7 @@ export default function ResultsStage() {
           { label: "Winterization", rows: m.rows_winterization },
         ];
         return (
-          <Card title="Processing QA">
+          <Card title="Processing QA" className={stale ? "wa-stale" : ""}>
             <div className="grid grid-cols-5 gap-2 mb-3">
               {steps.map((s, i) => (
                 <div key={s.label} className="text-center">
