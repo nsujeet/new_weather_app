@@ -10,6 +10,7 @@ import YearsStage from "./stages/YearsStage";
 import FetchStage from "./stages/FetchStage";
 import FilterStage from "./stages/FilterStage";
 import ResultsStage from "./stages/ResultsStage";
+import aeLogo from "./assets/ae-logo.svg";
 
 const STAGES = ["site", "station", "years", "fetch", "filter", "results"] as const;
 type StageName = typeof STAGES[number];
@@ -287,7 +288,7 @@ export default function App() {
     <div className="wa-app">
       {/* Header */}
       <header className="wa-header">
-        <span className="wa-logo">Weather Analysis</span>
+        <span className="wa-logo"><img src={aeLogo} alt="" />Weather Analysis</span>
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           {(["F", "C"] as const).map((u) => (
             <button

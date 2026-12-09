@@ -7,7 +7,7 @@ interface CardProps {
 export default function Card({ title, children, className = "" }: CardProps) {
   return (
     <div
-      className={className}
+      className={`wa-card ${className}`.trim()}
       style={{
         background: "var(--wa-surface)",
         border: "1px solid var(--wa-border)",
