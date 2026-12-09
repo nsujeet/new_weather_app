@@ -4,7 +4,8 @@
  */
 import { useEffect, useState } from "react";
 import { useStore, useResultsStale } from "../store";
-import { scoreFilters, processData } from "../api";
+import { scoreFilters } from "../api";
+import { useRunProcess } from "../hooks/useRunProcess";
 import Card from "../components/Card";
 
 const QC_OPTIONS = ["0", "1", "2", "3", "4", "5", "6", "9"];
@@ -17,12 +18,12 @@ const QC_LABELS: Record<string, string> = {
 
 export default function FilterStage() {
   const {
-    fetchToken, lat, lon, siteInfo, selectedStation, selectedYears, units,
+    fetchToken,
     filterScores, selectedFilter, excludeQualityCodes,
     clipLower, clipUpper, clipLowerDew, clipUpperDew,
     setFilterScores, setSelectedFilter, setExcludeQualityCodes,
     setClipLower, setClipUpper, setClipLowerDew, setClipUpperDew,
-    setProcessResult, advanceTo, setStage,
+    advanceTo, setStage,
   } = useStore();
 
   const stale = useResultsStale();
@@ -52,32 +53,14 @@ export default function FilterStage() {
     }
   };
 
+  const { run: runProcess } = useRunProcess();
   const handleConfirm = async () => {
-    if (!fetchToken || !selectedFilter || lat == null || lon == null || !selectedStation) return;
     setProcessing(true);
     setError(null);
-    try {
-      const result = await processData(fetchToken, {
-        station_id: selectedStation,
-        years: selectedYears,
-        units,
-        lat,
-        lon,
-        elevation_m: siteInfo?.elevation_m ?? 0,
-        filter_type: selectedFilter,
-        exclude_quality_codes: excludeQualityCodes,
-        clip_lower_f: clipLower,
-        clip_upper_f: clipUpper ?? undefined,
-        clip_lower_dew_f: clipLowerDew,
-        clip_upper_dew_f: clipUpperDew ?? undefined,
-      });
-      setProcessResult(result);
-      advanceTo("results");
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Processing failed");
-    } finally {
-      setProcessing(false);
-    }
+    const err = await runProcess();
+    setProcessing(false);
+    if (err) setError(err);
+    else advanceTo("results");
   };
 
   return (

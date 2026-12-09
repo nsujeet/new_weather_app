@@ -648,6 +648,7 @@ def _process_sync(req: "ProcessRequest", token: str, request: "Request | None"):
         df6, end_year=end_year,
         clip_lower_f=req.clip_lower_f, clip_upper_f=req.clip_upper_f,
         clip_lower_dew_f=req.clip_lower_dew_f, clip_upper_dew_f=req.clip_upper_dew_f,
+        donor_strategy=req.donor_strategy, donor_overrides=req.donor_overrides,
     )
     del df6; gc.collect()
 

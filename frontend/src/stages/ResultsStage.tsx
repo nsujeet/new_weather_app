@@ -457,9 +457,8 @@ export default function ResultsStage() {
 
       {/* ── How the data was prepared ─────────────────────────────── */}
       {processResult.data_story && processResult.data_story.cells.length > 0 && (
-        <div className={stale ? "wa-stale" : undefined}>
-          <DataStory story={processResult.data_story} />
-        </div>
+        // not dimmed when stale: this panel holds the controls to re-run
+        <DataStory story={processResult.data_story} />
       )}
 
       {/* ── ASHRAE all stations detail (collapsible) ─────────── */}

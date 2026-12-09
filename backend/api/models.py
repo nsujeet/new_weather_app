@@ -2,7 +2,7 @@
 api/models.py — Pydantic request/response models
 """
 from pydantic import BaseModel
-from typing import Optional
+from typing import Literal, Optional
 
 
 class SiteConfirmRequest(BaseModel):
@@ -43,6 +43,10 @@ class ProcessRequest(BaseModel):
     clip_upper_f: Optional[float] = None
     clip_lower_dew_f: Optional[float] = None   # None = fall back to clip_lower_f
     clip_upper_dew_f: Optional[float] = None   # None = fall back to clip_upper_f
+    # Donor-year gap filling: how the default donor is picked, and per-month
+    # choices made by the user ("YYYY-MM" -> donor year; 0 = no donor, interpolate).
+    donor_strategy: Literal["recent", "similar"] = "recent"
+    donor_overrides: dict[str, int] = {}
 
 
 class DesignConditionsRequest(BaseModel):

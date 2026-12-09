@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import type { DataStoryEvent, DataStorySeries } from "../api";
+import { useStore } from "../store";
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -20,6 +21,18 @@ export default function MonthCheck({
   const [field, setField] = useState<"tmp" | "dew">("tmp");
   const isC = units === "C";
   const name = `${MONTH_NAMES[month - 1]} ${year}`;
+  const key = `${year}-${String(month).padStart(2, "0")}`;
+  const overrides = useStore((s) => s.donorOverrides);
+  const setDonorOverride = useStore((s) => s.setDonorOverride);
+  const applied = event?.donor_year ?? 0;              // what the current result used
+  const auto = event?.auto_donor ?? 0;
+  // What the radios show: your pending choice, else automatic if you just
+  // cleared a choice the result still has, else what the result used.
+  const picked = key in overrides ? overrides[key] : event?.source === "user" ? auto : applied;
+  const choose = (y: number) => setDonorOverride(key, y === auto ? null : y);
+  const cands = event?.candidates ?? [];
+  const best = Math.min(...cands.filter((c) => c.selectable && c.rmse != null).map((c) => c.rmse as number));
+  const fmtRmse = (r: number | null) => r == null ? "—" : `±${(isC ? (r * 5) / 9 : r).toFixed(1)}°`;
 
   const rows = useMemo(() => {
     if (!series) return [];
@@ -68,29 +81,61 @@ export default function MonthCheck({
             {" "}({event.donor_missing_pct}% missing in that year)
           </span>
         )}
+        {event?.status === "user_skipped" && (
+          <span className="wa-muted text-xs">{event.missing_pct}% missing · you turned the donor off, so gaps were interpolated</span>
+        )}
         {event?.status === "no_donor" && (
           <span className="wa-muted text-xs">{event.missing_pct}% missing · no usable donor year, so gaps were interpolated</span>
         )}
         {!event && <span className="wa-muted text-xs">Under 10% missing · gaps interpolated only</span>}
       </header>
 
-      {/* Why this donor */}
-      {event?.candidates && event.candidates.length > 0 && (
-        <table className="wa-table wa-table-sm wa-cands">
-          <thead>
-            <tr><th>Year</th><th>Missing</th><th>Used?</th><th>Why</th></tr>
-          </thead>
-          <tbody>
-            {event.candidates.map((c) => (
-              <tr key={c.year} className={`wa-cand-${c.verdict}`}>
-                <td>{c.year}</td>
-                <td>{c.missing_pct}%</td>
-                <td>{c.verdict === "chosen" ? "✓ donor" : c.verdict === "eligible" ? "could use" : "no"}</td>
-                <td className="wa-why">{c.why}</td>
+      {/* Which year fills the gaps — pick one */}
+      {cands.length > 0 && (
+        <fieldset className="wa-cands-wrap">
+          <legend className="sr-only">Donor year for {name}</legend>
+          <table className="wa-table wa-table-sm wa-cands">
+            <thead>
+              <tr>
+                <th>Use</th><th>Year</th><th>Missing</th>
+                <th title="Root-mean-square difference from this month over the hours both years measured. Lower = closer match.">Match</th>
+                <th>Why</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {cands.map((c) => (
+                <tr key={c.year} className={`wa-cand-${c.verdict}${picked === c.year ? " is-picked" : ""}`}
+                    onClick={() => c.selectable && choose(c.year)}>
+                  <td>
+                    <input type="radio" name={`donor-${key}`} checked={picked === c.year}
+                           disabled={!c.selectable} onChange={() => choose(c.year)}
+                           aria-label={`Use ${c.year}`} />
+                  </td>
+                  <td>
+                    {c.year}
+                    {c.auto && <span className="wa-chip">auto</span>}
+                  </td>
+                  <td>{c.missing_pct}%</td>
+                  <td>
+                    {fmtRmse(c.rmse)}
+                    {c.selectable && c.rmse != null && c.rmse === best && <span className="wa-chip wa-chip-good">closest</span>}
+                  </td>
+                  <td className="wa-why">{c.why}</td>
+                </tr>
+              ))}
+              <tr className={picked === 0 ? "is-picked" : ""} onClick={() => choose(0)}>
+                <td><input type="radio" name={`donor-${key}`} checked={picked === 0} onChange={() => choose(0)}
+                           aria-label="No donor year" /></td>
+                <td colSpan={4} className="wa-why">No donor year: interpolate the gaps instead</td>
+              </tr>
+            </tbody>
+          </table>
+          {picked !== applied && (
+            <p className="wa-pending">
+              Changed to {picked === 0 ? "no donor" : picked}. Press <strong>Re-run</strong> above to apply.
+            </p>
+          )}
+        </fieldset>
       )}
 
       {/* Raw vs filled */}

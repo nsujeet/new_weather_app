@@ -71,6 +71,8 @@ def process(
     clip_upper_f:     float | None = None,
     clip_lower_dew_f: float | None = None,
     clip_upper_dew_f: float | None = None,
+    donor_strategy:   str = "recent",
+    donor_overrides:  dict | None = None,
 ) -> ProcessingResult:
     """
     Run the full processing pipeline on df6.
@@ -115,7 +117,8 @@ def process(
     # ── Step 3: Donor replacement ─────────────────────────────
     missing_pct_resample = _missing_pct(count_res, max_res)
     df_replacement, log, filled, events = _donor_replacement(
-        df_resample, missing_pct_resample
+        df_resample, missing_pct_resample,
+        strategy=donor_strategy, overrides=donor_overrides or {},
     )
     result.replacement_log = log
     result.total_filled    = filled
@@ -287,6 +290,8 @@ def _donor_replacement(
     missing_pct_in:   pd.DataFrame,
     columns:          list = None,
     thresholds:       list = None,
+    strategy:         str = "recent",
+    overrides:        dict | None = None,
 ) -> tuple[pd.DataFrame, list, dict]:
     """
     Fill gaps from donor years. Only fills months with >10% missing.
@@ -347,33 +352,46 @@ def _donor_replacement(
                     f"(missing {target_miss:.1f}% ≤ 10%).")
                 continue
 
-            # find best donor
-            donor_year = None
-            donor_tier = None
-            for th in thresholds:
-                cands = month_row[
-                    (month_row < th) & (month_row < target_miss)
-                ].index.tolist()
-                if not cands:
-                    continue
-                cands = sorted(int(c) for c in cands)[::-1]
-                for ry in cands:
-                    if (calendar.monthrange(year, month)[1] ==
-                            calendar.monthrange(ry, month)[1]):
-                        donor_year = ry
-                        donor_tier = th
-                        break
-                if donor_year:
-                    break
-
+            # score every other year's copy of this month, then pick a donor
             candidates = _donor_candidates(
-                month_row, year, month, target_miss, donor_year, donor_tier, thresholds)
+                df_resample, month_row, year, month, target_miss, thresholds)
+            auto = _auto_donor(candidates, thresholds, strategy)
+            for c in candidates:
+                c["auto"] = bool(auto and c["year"] == auto["year"])
+
+            key = f"{year}-{month:02d}"
+            source, donor_year, donor_tier = "auto", None, None
+            if auto:
+                donor_year, donor_tier = auto["year"], auto["tier"]
+            if overrides and key in overrides:
+                want = int(overrides[key] or 0)
+                if want == 0:
+                    source, donor_year, donor_tier = "user", None, None
+                elif any(c["year"] == want and c["selectable"] for c in candidates):
+                    source, donor_year, donor_tier = "user", want, None
+                else:
+                    replacement_log.append(
+                        f"[{key}] Requested donor {want} is not usable; kept automatic choice.")
+            for c in candidates:
+                if c["year"] == donor_year:
+                    c["verdict"] = "chosen"
+                    if source == "user":
+                        c["why"] = "Chosen by you"
+
+            if donor_year is None and source == "user":
+                replacement_log.append(f"[{key}] Donor turned off by user; gaps interpolated.")
+                events.append({"year": year, "month": month, "status": "user_skipped",
+                               "missing_pct": round(target_miss, 1), "source": "user",
+                               "auto_donor": auto["year"] if auto else None,
+                               "strategy": strategy, "candidates": candidates})
+                continue
 
             if donor_year is None:
                 replacement_log.append(
                     f"[{year}-{month:02d}] No suitable donor found.")
                 events.append({"year": year, "month": month, "status": "no_donor",
-                               "missing_pct": round(target_miss, 1),
+                               "missing_pct": round(target_miss, 1), "source": "auto",
+                               "auto_donor": None, "strategy": strategy,
                                "candidates": candidates})
                 continue
 
@@ -416,6 +434,9 @@ def _donor_replacement(
                 "missing_pct": round(target_miss, 1),
                 "donor_missing_pct": round(float(month_row[donor_year]), 1),
                 "donor_tier": donor_tier,
+                "source": source,
+                "auto_donor": auto["year"] if auto else None,
+                "strategy": strategy,
                 "candidates": candidates,
             })
             if filled_counts.sum() > 0:
@@ -433,9 +454,22 @@ def _donor_replacement(
     return df_replacement, replacement_log, total_filled, events
 
 
-def _donor_candidates(month_row, year, month, target_miss, donor_year, donor_tier,
-                      thresholds) -> list:
-    """Every other year's copy of this month, with the reason it was or wasn't used."""
+def _match_rmse(df, year, cand_year, month, col="TMP_F"):
+    """How closely another year's month tracks this one: RMSE (°F) over the hours
+    both measured, matched by day and hour. None if they share under a day of hours."""
+    def block(y):
+        b = df.loc[(df.index.year == y) & (df.index.month == month), col]
+        b.index = pd.MultiIndex.from_arrays([b.index.day, b.index.hour])
+        return b[~b.index.duplicated()]
+    both = pd.concat([block(year), block(cand_year)], axis=1, keys=["t", "c"]).dropna()
+    if len(both) < 24:
+        return None
+    return round(float(np.sqrt(((both["t"] - both["c"]) ** 2).mean())), 2)
+
+
+def _donor_candidates(df, month_row, year, month, target_miss, thresholds) -> list:
+    """Every other year's copy of this month: missing %, how well it matches the
+    measured hours of this month, whether it may be used, and why (not)."""
     days = calendar.monthrange(year, month)[1]
     out = []
     for y, mp in sorted(month_row.items(), key=lambda kv: -int(kv[0])):
@@ -443,20 +477,52 @@ def _donor_candidates(month_row, year, month, target_miss, donor_year, donor_tie
         if y == year:
             continue
         mp = float(mp)
-        if y == donor_year:
-            verdict, why = "chosen", f"Most recent year with <{donor_tier}% missing"
-        elif mp >= target_miss:
-            verdict, why = "rejected", "Not more complete than the month being filled"
-        elif mp >= max(thresholds):
-            verdict, why = "rejected", f"Too many gaps (≥{max(thresholds)}% missing)"
-        elif calendar.monthrange(y, month)[1] != days:
-            verdict, why = "rejected", "Different number of days (leap year)"
-        elif donor_tier is not None and mp >= donor_tier:
-            verdict, why = "eligible", f"Usable, but a year with <{donor_tier}% missing exists"
+        same_days = calendar.monthrange(y, month)[1] == days
+        better = mp < target_miss
+        tier = next((th for th in thresholds if mp < th), None)
+        if not better:
+            why = "Not more complete than the month being filled"
+        elif tier is None:
+            why = f"Too many gaps (≥{max(thresholds)}% missing)"
+        elif not same_days:
+            why = "Different number of days (leap year)"
         else:
-            verdict, why = "eligible", "Usable, but a more recent year was preferred"
-        out.append({"year": y, "missing_pct": round(mp, 1), "verdict": verdict, "why": why})
+            why = "Usable"
+        out.append({
+            "year": y, "missing_pct": round(mp, 1),
+            "rmse": _match_rmse(df, year, y, month) if same_days and mp < 100 else None,
+            "tier": tier if (better and same_days) else None,
+            "selectable": bool(better and same_days and tier is not None),
+            "verdict": "eligible" if why == "Usable" else "rejected",
+            "why": why,
+        })
     return out
+
+
+def _auto_donor(candidates, thresholds, strategy):
+    """Pick within the strictest tier that has any usable year: the most recent
+    year ("recent") or the one that best matches the measured hours ("similar")."""
+    for th in thresholds:
+        pool = [c for c in candidates if c["verdict"] == "eligible" and c["tier"] is not None and c["tier"] <= th]
+        if not pool:
+            continue
+        if strategy == "similar" and any(c["rmse"] is not None for c in pool):
+            best = min(pool, key=lambda c: (c["rmse"] if c["rmse"] is not None else 1e9, -c["year"]))
+            why = f"Closest match to the measured hours (<{th}% missing)"
+        else:
+            best = max(pool, key=lambda c: c["year"])
+            why = f"Most recent year with <{th}% missing"
+        for c in pool:
+            if c is not best:
+                c["why"] = ("Usable, but a closer match was preferred" if strategy == "similar"
+                            else "Usable, but a more recent year was preferred")
+        best["why"] = why
+        # years in a looser tier than the chosen one
+        for c in candidates:
+            if c["verdict"] == "eligible" and c not in pool:
+                c["why"] = f"Usable, but a year with <{th}% missing exists"
+        return {"year": best["year"], "tier": th}
+    return None
 
 
 def _month_series(raw, repl, final, events, start, end, max_extra=3) -> list:
@@ -469,7 +535,7 @@ def _month_series(raw, repl, final, events, start, end, max_extra=3) -> list:
             for a, b, c in zip(r, d, f))
 
     picks = [(e["year"], e["month"]) for e in events
-             if start.year <= e["year"] <= end.year and e["status"] in ("filled", "no_donor", "no_match")]
+             if start.year <= e["year"] <= end.year and e["status"] in ("filled", "no_donor", "no_match", "user_skipped")]
     # months with the most interpolation
     interp = (final["TMP_F"].notna() & repl["TMP_F"].reindex(final.index).isna())
     by_month = interp.groupby([final.index.year, final.index.month]).sum()
@@ -524,6 +590,8 @@ def _build_data_story(count_res, count_repl, count_interp, max_interp, events,
                 "measured": measured, "donor": donor, "interpolated": interp, "missing": missing,
                 "donor_year": ev.get("donor_year") if ev and donor else None,
                 "no_donor": bool(ev and ev["status"] == "no_donor"),
+                "user_skipped": bool(ev and ev["status"] == "user_skipped"),
+                "user_choice": bool(ev and ev.get("source") == "user"),
             })
             for k, v in (("hours", total), ("measured", measured), ("donor", donor),
                          ("interpolated", interp), ("missing", missing)):

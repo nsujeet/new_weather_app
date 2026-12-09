@@ -5,7 +5,8 @@
  */
 import { useState } from "react";
 import type { DataStory as DataStoryT, DataStoryCell } from "../api";
-import { useStore } from "../store";
+import { useStore, useResultsStale } from "../store";
+import { useRunProcess } from "../hooks/useRunProcess";
 import MonthCheck from "./MonthCheck";
 
 const MONTHS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
@@ -50,7 +51,7 @@ function Legend({ color, label }: { color: string; label: string }) {
   );
 }
 
-function FillRules() {
+function FillRules({ strategy }: { strategy: "recent" | "similar" }) {
   return (
     <details className="wa-rules">
       <summary>How gaps are filled and how the donor year is chosen</summary>
@@ -59,10 +60,12 @@ function FillRules() {
         <li>A month with <strong>more than 10%</strong> missing gets its gaps filled from the <strong>same month in another year</strong> (the donor). Only the missing hours are filled, matched by day and hour; measured hours are never changed.</li>
         <li>A year qualifies as donor only if that month is <strong>under 5% missing</strong> and more complete than the month being filled. If no year qualifies, <strong>under 10%</strong> is accepted.</li>
         <li>The donor month must have the <strong>same number of days</strong>, so a February in a leap year can only take a leap-year February.</li>
-        <li>Among the years that qualify, the <strong>most recent</strong> one is used.</li>
+        <li>Among the years that qualify, {strategy === "similar"
+          ? <>the one whose <strong>measured hours match this month most closely</strong> (lowest Match value) is used.</>
+          : <>the <strong>most recent</strong> one is used.</>} You can change this below, or pick a different year for any month.</li>
         <li>Any hours the donor is also missing are then interpolated.</li>
       </ol>
-      <p className="wa-muted">Click a coloured month or a line below to see every candidate year, why it was or wasn't used, and the raw data against the filled data.</p>
+      <p className="wa-muted">Click a coloured month or a line below to see every candidate year, why it was or wasn't used, choose a different one, and compare the raw data with the filled data.</p>
     </details>
   );
 }
@@ -74,11 +77,15 @@ export default function DataStory({ story }: { story: DataStoryT }) {
   const firstKey = story.series?.[0] ? `${story.series[0].year}-${story.series[0].month}` : null;
   const [sel, setSel] = useState<string | null>(firstKey);
   const pick = (k: string) => setSel((cur) => (cur === k ? null : k));
+  const { donorStrategy, setDonorStrategy, donorOverrides, clearDonorOverrides } = useStore();
+  const nOverrides = Object.keys(donorOverrides).length;
+  const stale = useResultsStale();
+  const { run, running, error } = useRunProcess();
   const t = story.totals;
   const years = [...new Set(story.cells.map((c) => c.year))].sort((a, b) => a - b);
   const byKey = new Map(story.cells.map((c) => [`${c.year}-${c.month}`, c]));
   const filledMonths = story.cells.filter((c) => c.donor > 0);
-  const noDonor = story.cells.filter((c) => c.no_donor);
+  const noDonor = story.cells.filter((c) => c.no_donor || c.user_skipped);
   const removed = story.removed;
   const removedTotal = removed.clipped_tmp + removed.clipped_dew + removed.sensor_freeze_hours;
 
@@ -118,7 +125,28 @@ export default function DataStory({ story }: { story: DataStoryT }) {
         ))}
       </div>
 
-      <FillRules />
+      <FillRules strategy={donorStrategy} />
+
+      {/* Donor settings */}
+      <div className="wa-donorbar">
+        <span className="wa-muted text-xs">Default donor year</span>
+        <div className="wa-seg" role="radiogroup" aria-label="Default donor year">
+          <button type="button" aria-pressed={donorStrategy === "recent"} onClick={() => setDonorStrategy("recent")}>Most recent</button>
+          <button type="button" aria-pressed={donorStrategy === "similar"} onClick={() => setDonorStrategy("similar")}>Closest match</button>
+        </div>
+        {nOverrides > 0 && (
+          <span className="text-xs">
+            {nOverrides} month{nOverrides !== 1 ? "s" : ""} set by you ·{" "}
+            <button type="button" className="wa-linkbtn wa-linkbtn-muted" onClick={clearDonorOverrides}>reset to automatic</button>
+          </span>
+        )}
+        {stale && (
+          <button type="button" className="wa-btn-primary" disabled={running} onClick={run}>
+            {running ? "Re-running…" : "↻ Re-run with these choices"}
+          </button>
+        )}
+        {error && <span className="text-xs" style={{ color: "#f87171" }}>{error}</span>}
+      </div>
 
       {/* Month × year grid */}
       <div className="wa-mgrid" style={{ gridTemplateColumns: `44px repeat(12, minmax(0, 1fr))` }}>
@@ -163,6 +191,7 @@ export default function DataStory({ story }: { story: DataStoryT }) {
               <span className="wa-muted">
                 {" "}· {fmtPct(pct(c.hours - c.measured, c.hours))}% missing → {c.donor.toLocaleString()} h filled from {c.donor_year}
               </span>
+              {c.user_choice && <span className="wa-chip">your choice</span>}
             </li>
           ))}
           {noDonor.map((c) => (
@@ -170,7 +199,7 @@ export default function DataStory({ story }: { story: DataStoryT }) {
                 onClick={() => pick(`${c.year}-${c.month}`)}>
               <span className="wa-dot" style={{ background: C.missing }} />
               <strong>{MONTH_NAMES[c.month - 1]} {c.year}</strong>
-              <span className="wa-muted"> · large gap, no suitable donor year; interpolated instead</span>
+              <span className="wa-muted"> · large gap, {c.user_skipped ? "donor turned off by you" : "no suitable donor year"}; interpolated instead</span>
             </li>
           ))}
         </ul>

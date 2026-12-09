@@ -80,6 +80,14 @@ export interface AppState {
   clipUpper: number | null;
   clipLowerDew: number;
   clipUpperDew: number | null;
+
+  // Donor-year gap filling: how the default donor is picked, and per-month
+  // choices ("YYYY-MM" -> donor year; 0 = no donor, interpolate instead).
+  donorStrategy: "recent" | "similar";
+  donorOverrides: Record<string, number>;
+  setDonorStrategy: (s: "recent" | "similar") => void;
+  setDonorOverride: (month: string, year: number | null) => void;
+  clearDonorOverrides: () => void;
   setFilterScores: (f: FilterScore[] | null) => void;
   setSelectedFilter: (f: string) => void;
   setExcludeQualityCodes: (codes: string[]) => void;
@@ -143,6 +151,8 @@ const initial = {
   clipUpper: null,
   clipLowerDew: 5.0,
   clipUpperDew: null,
+  donorStrategy: "recent" as const,
+  donorOverrides: {} as Record<string, number>,
   processResult: null,
   processInputs: null,
   prevProcessResult: null,
@@ -154,10 +164,11 @@ const initial = {
  *  (units, ACF level) are deliberately left out. */
 export function processInputsKey(s: Pick<AppState,
   "fetchToken" | "selectedStation" | "selectedYears" | "selectedFilter" | "excludeQualityCodes" |
-  "clipLower" | "clipUpper" | "clipLowerDew" | "clipUpperDew">): string {
+  "clipLower" | "clipUpper" | "clipLowerDew" | "clipUpperDew" | "donorStrategy" | "donorOverrides">): string {
   return JSON.stringify([
     s.fetchToken, s.selectedStation, [...s.selectedYears].sort(), s.selectedFilter,
     [...s.excludeQualityCodes].sort(), s.clipLower, s.clipUpper, s.clipLowerDew, s.clipUpperDew,
+    s.donorStrategy, Object.entries(s.donorOverrides).sort(),
   ]);
 }
 
@@ -209,7 +220,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   setSelectedYears: (years) => set({ selectedYears: years }),
 
-  setFetchToken: (token) => set({ fetchToken: token }),
+  setFetchToken: (token) => set((s) => (s.fetchToken === token ? {} : { fetchToken: token, donorOverrides: {} })),
   setFetchProgress: (p) => set({ fetchProgress: p }),
   setCachedYears: (years) => set({ cachedYears: years }),
 
@@ -232,6 +243,13 @@ export const useStore = create<AppState>((set, get) => ({
   setClipUpper: (v) => set({ clipUpper: v }),
   setClipLowerDew: (v) => set({ clipLowerDew: v }),
   setClipUpperDew: (v) => set({ clipUpperDew: v }),
+  setDonorStrategy: (v) => set({ donorStrategy: v }),
+  setDonorOverride: (month, year) => set((s) => {
+    const next = { ...s.donorOverrides };
+    if (year == null) delete next[month]; else next[month] = year;
+    return { donorOverrides: next };
+  }),
+  clearDonorOverrides: () => set({ donorOverrides: {} }),
 
   setProcessResult: (r) => set((s) => ({
     processResult: r,

@@ -53,6 +53,7 @@ export interface DataStoryCell {
   year: number; month: number; hours: number;
   measured: number; donor: number; interpolated: number; missing: number;
   donor_year: number | null; no_donor: boolean;
+  user_skipped?: boolean; user_choice?: boolean;
 }
 
 export interface DataStory {
@@ -66,11 +67,15 @@ export interface DataStory {
 
 export interface DonorCandidate {
   year: number; missing_pct: number;
+  /** RMSE (°F) against the hours both months measured; lower = closer match */
+  rmse: number | null;
+  selectable: boolean; auto?: boolean;
   verdict: "chosen" | "eligible" | "rejected"; why: string;
 }
 
 export interface DataStoryEvent {
-  year: number; month: number; status: "filled" | "no_donor" | "no_match";
+  year: number; month: number; status: "filled" | "no_donor" | "no_match" | "user_skipped";
+  source?: "auto" | "user"; auto_donor?: number | null; strategy?: "recent" | "similar";
   donor_year?: number; filled?: Record<string, number>;
   missing_pct: number; donor_missing_pct?: number; donor_tier?: number;
   candidates?: DonorCandidate[];
@@ -196,6 +201,8 @@ export const processData = (
     clip_upper_f?: number | null;
     clip_lower_dew_f?: number;
     clip_upper_dew_f?: number | null;
+    donor_strategy?: "recent" | "similar";
+    donor_overrides?: Record<string, number>;
   }
 ) =>
   http
