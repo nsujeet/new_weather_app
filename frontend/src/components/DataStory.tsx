@@ -3,7 +3,10 @@
  * were calculated: measured vs filled from another year vs interpolated,
  * per month, plus readings removed by limits and sensor checks.
  */
+import { useState } from "react";
 import type { DataStory as DataStoryT, DataStoryCell } from "../api";
+import { useStore } from "../store";
+import MonthCheck from "./MonthCheck";
 
 const MONTHS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -47,7 +50,30 @@ function Legend({ color, label }: { color: string; label: string }) {
   );
 }
 
+function FillRules() {
+  return (
+    <details className="wa-rules">
+      <summary>How gaps are filled and how the donor year is chosen</summary>
+      <ol>
+        <li><strong>Short gaps</strong> in a month with <strong>10% or less</strong> missing are filled by drawing a straight line between the readings on either side (interpolation).</li>
+        <li>A month with <strong>more than 10%</strong> missing gets its gaps filled from the <strong>same month in another year</strong> (the donor). Only the missing hours are filled, matched by day and hour; measured hours are never changed.</li>
+        <li>A year qualifies as donor only if that month is <strong>under 5% missing</strong> and more complete than the month being filled. If no year qualifies, <strong>under 10%</strong> is accepted.</li>
+        <li>The donor month must have the <strong>same number of days</strong>, so a February in a leap year can only take a leap-year February.</li>
+        <li>Among the years that qualify, the <strong>most recent</strong> one is used.</li>
+        <li>Any hours the donor is also missing are then interpolated.</li>
+      </ol>
+      <p className="wa-muted">Click a coloured month or a line below to see every candidate year, why it was or wasn't used, and the raw data against the filled data.</p>
+    </details>
+  );
+}
+
 export default function DataStory({ story }: { story: DataStoryT }) {
+  const units = useStore((s) => s.units) === "C" ? "C" : "F";
+  const seriesByKey = new Map((story.series ?? []).map((x) => [`${x.year}-${x.month}`, x]));
+  const eventByKey = new Map(story.events.map((e) => [`${e.year}-${e.month}`, e]));
+  const firstKey = story.series?.[0] ? `${story.series[0].year}-${story.series[0].month}` : null;
+  const [sel, setSel] = useState<string | null>(firstKey);
+  const pick = (k: string) => setSel((cur) => (cur === k ? null : k));
   const t = story.totals;
   const years = [...new Set(story.cells.map((c) => c.year))].sort((a, b) => a - b);
   const byKey = new Map(story.cells.map((c) => [`${c.year}-${c.month}`, c]));
@@ -92,6 +118,8 @@ export default function DataStory({ story }: { story: DataStoryT }) {
         ))}
       </div>
 
+      <FillRules />
+
       {/* Month × year grid */}
       <div className="wa-mgrid" style={{ gridTemplateColumns: `44px repeat(12, minmax(0, 1fr))` }}>
         <span />
@@ -102,9 +130,18 @@ export default function DataStory({ story }: { story: DataStoryT }) {
             {MONTHS.map((_, i) => {
               const c = byKey.get(`${y}-${i + 1}`);
               if (!c) return <span key={i} />;
-              return (
+              const k = `${y}-${i + 1}`;
+              const clickable = seriesByKey.has(k) || eventByKey.has(k);
+              const label = c.donor > 0 && c.donor_year ? `'${String(c.donor_year).slice(-2)}` : "";
+              return clickable ? (
+                <button key={i} type="button" className={`wa-mgrid-cell wa-mgrid-btn${sel === k ? " is-sel" : ""}`}
+                        style={{ background: cellColor(c) }} title={cellTitle(c)} onClick={() => pick(k)}
+                        aria-pressed={sel === k}>
+                  {label}
+                </button>
+              ) : (
                 <span key={i} className="wa-mgrid-cell" style={{ background: cellColor(c) }} title={cellTitle(c)}>
-                  {c.donor > 0 && c.donor_year ? `'${String(c.donor_year).slice(-2)}` : ""}
+                  {label}
                 </span>
               );
             })}
@@ -112,14 +149,15 @@ export default function DataStory({ story }: { story: DataStoryT }) {
         ))}
       </div>
       <p className="text-xs wa-muted mt-2">
-        Hover a month for details. A year label (e.g. ’21) means gaps were filled from that year.
+        Hover a month for details; click an outlined month to check it. A year label (e.g. ’21) means gaps were filled from that year.
       </p>
 
       {/* What was filled, in words */}
       {(filledMonths.length > 0 || noDonor.length > 0) && (
         <ul className="wa-changelist">
           {filledMonths.map((c) => (
-            <li key={`${c.year}-${c.month}`}>
+            <li key={`${c.year}-${c.month}`} className={`wa-clickrow${sel === `${c.year}-${c.month}` ? " is-sel" : ""}`}
+                onClick={() => pick(`${c.year}-${c.month}`)}>
               <span className="wa-dot" style={{ background: C.donor }} />
               <strong>{MONTH_NAMES[c.month - 1]} {c.year}</strong>
               <span className="wa-muted">
@@ -128,7 +166,8 @@ export default function DataStory({ story }: { story: DataStoryT }) {
             </li>
           ))}
           {noDonor.map((c) => (
-            <li key={`nd-${c.year}-${c.month}`}>
+            <li key={`nd-${c.year}-${c.month}`} className={`wa-clickrow${sel === `${c.year}-${c.month}` ? " is-sel" : ""}`}
+                onClick={() => pick(`${c.year}-${c.month}`)}>
               <span className="wa-dot" style={{ background: C.missing }} />
               <strong>{MONTH_NAMES[c.month - 1]} {c.year}</strong>
               <span className="wa-muted"> · large gap, no suitable donor year; interpolated instead</span>
@@ -136,6 +175,12 @@ export default function DataStory({ story }: { story: DataStoryT }) {
           ))}
         </ul>
       )}
+
+      {sel && (() => {
+        const [y, m] = sel.split("-").map(Number);
+        return <MonthCheck key={sel} year={y} month={m} event={eventByKey.get(sel)}
+                           series={seriesByKey.get(sel)} units={units} />;
+      })()}
 
       {/* Removed before processing */}
       {removedTotal > 0 && (

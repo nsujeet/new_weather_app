@@ -60,9 +60,28 @@ export interface DataStory {
   totals: { hours: number; measured: number; donor: number; interpolated: number; missing: number };
   cells: DataStoryCell[];
   removed: { clipped_tmp: number; clipped_dew: number; sensor_freeze_hours: number };
-  events: { year: number; month: number; status: "filled" | "no_donor" | "no_match";
-            donor_year?: number; filled?: Record<string, number>;
-            missing_pct: number; donor_missing_pct?: number }[];
+  events: DataStoryEvent[];
+  series?: DataStorySeries[];
+}
+
+export interface DonorCandidate {
+  year: number; missing_pct: number;
+  verdict: "chosen" | "eligible" | "rejected"; why: string;
+}
+
+export interface DataStoryEvent {
+  year: number; month: number; status: "filled" | "no_donor" | "no_match";
+  donor_year?: number; filled?: Record<string, number>;
+  missing_pct: number; donor_missing_pct?: number; donor_tier?: number;
+  candidates?: DonorCandidate[];
+}
+
+/** Hourly before/after values for one month. Temperatures are °F.
+ *  src: one char per hour — m measured, d donor, i interpolated, x missing. */
+export interface DataStorySeries {
+  year: number; month: number; start: string; src: string;
+  tmp_raw: (number | null)[]; tmp_final: (number | null)[];
+  dew_raw: (number | null)[]; dew_final: (number | null)[];
 }
 
 export interface ProcessResult {

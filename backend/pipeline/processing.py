@@ -120,6 +120,7 @@ def process(
     result.replacement_log = log
     result.total_filled    = filled
     rows_replacement = len(df_replacement)
+    raw_hourly = df_resample[["TMP_F", "DEW_F"]].astype(np.float32)   # for before/after charts
     del df_resample; _gc.collect()          # no longer needed after replacement
 
     count_repl = _count_hrs(df_replacement)
@@ -137,6 +138,7 @@ def process(
     result.end_date = end_date
 
     df_interp_full = df_replacement.interpolate(method="linear")
+    repl_hourly = df_replacement[["TMP_F", "DEW_F"]].astype(np.float32)
     del df_replacement; _gc.collect()       # no longer needed after interpolation
 
     result.df_interpolated  = df_interp_full.loc[start_10:end_date].copy()
@@ -152,6 +154,14 @@ def process(
         start_10, end_date,
         clipped_tmp=clipped_tmp, clipped_dew=clipped_dew, freeze_hrs=freeze_hrs,
     )
+    try:
+        result.data_story["series"] = _month_series(
+            raw_hourly, repl_hourly, result.df_interpolated[["TMP_F", "DEW_F"]],
+            events, start_10, end_date)
+    except Exception as e:                   # the charts are a nice-to-have
+        result.data_story["series"] = []
+        messages.append(f"Before/after charts unavailable: {e}")
+    del raw_hourly, repl_hourly; _gc.collect()
 
     # ── Arrays for psychrometrics (notebook names) ─────────────
     result.hourly_temperature_2m = (
@@ -339,6 +349,7 @@ def _donor_replacement(
 
             # find best donor
             donor_year = None
+            donor_tier = None
             for th in thresholds:
                 cands = month_row[
                     (month_row < th) & (month_row < target_miss)
@@ -350,15 +361,20 @@ def _donor_replacement(
                     if (calendar.monthrange(year, month)[1] ==
                             calendar.monthrange(ry, month)[1]):
                         donor_year = ry
+                        donor_tier = th
                         break
                 if donor_year:
                     break
+
+            candidates = _donor_candidates(
+                month_row, year, month, target_miss, donor_year, donor_tier, thresholds)
 
             if donor_year is None:
                 replacement_log.append(
                     f"[{year}-{month:02d}] No suitable donor found.")
                 events.append({"year": year, "month": month, "status": "no_donor",
-                               "missing_pct": round(target_miss, 1)})
+                               "missing_pct": round(target_miss, 1),
+                               "candidates": candidates})
                 continue
 
             # pull donor block
@@ -399,6 +415,8 @@ def _donor_replacement(
                 "filled": {col: int(filled_counts[col]) for col in columns},
                 "missing_pct": round(target_miss, 1),
                 "donor_missing_pct": round(float(month_row[donor_year]), 1),
+                "donor_tier": donor_tier,
+                "candidates": candidates,
             })
             if filled_counts.sum() > 0:
                 cs = ", ".join(
@@ -413,6 +431,66 @@ def _donor_replacement(
                     f"no matching hours to fill.")
 
     return df_replacement, replacement_log, total_filled, events
+
+
+def _donor_candidates(month_row, year, month, target_miss, donor_year, donor_tier,
+                      thresholds) -> list:
+    """Every other year's copy of this month, with the reason it was or wasn't used."""
+    days = calendar.monthrange(year, month)[1]
+    out = []
+    for y, mp in sorted(month_row.items(), key=lambda kv: -int(kv[0])):
+        y = int(y)
+        if y == year:
+            continue
+        mp = float(mp)
+        if y == donor_year:
+            verdict, why = "chosen", f"Most recent year with <{donor_tier}% missing"
+        elif mp >= target_miss:
+            verdict, why = "rejected", "Not more complete than the month being filled"
+        elif mp >= max(thresholds):
+            verdict, why = "rejected", f"Too many gaps (≥{max(thresholds)}% missing)"
+        elif calendar.monthrange(y, month)[1] != days:
+            verdict, why = "rejected", "Different number of days (leap year)"
+        elif donor_tier is not None and mp >= donor_tier:
+            verdict, why = "eligible", f"Usable, but a year with <{donor_tier}% missing exists"
+        else:
+            verdict, why = "eligible", "Usable, but a more recent year was preferred"
+        out.append({"year": y, "missing_pct": round(mp, 1), "verdict": verdict, "why": why})
+    return out
+
+
+def _month_series(raw, repl, final, events, start, end, max_extra=3) -> list:
+    """Hourly before/after values for months that were changed, for a visual check.
+    Includes every donor-filled or no-donor month in the window, plus the months
+    with the most interpolated hours."""
+    def src_codes(r, d, f):
+        return "".join(
+            "m" if not np.isnan(a) else "d" if not np.isnan(b) else "i" if not np.isnan(c) else "x"
+            for a, b, c in zip(r, d, f))
+
+    picks = [(e["year"], e["month"]) for e in events
+             if start.year <= e["year"] <= end.year and e["status"] in ("filled", "no_donor", "no_match")]
+    # months with the most interpolation
+    interp = (final["TMP_F"].notna() & repl["TMP_F"].reindex(final.index).isna())
+    by_month = interp.groupby([final.index.year, final.index.month]).sum()
+    by_month = by_month[by_month >= 12].sort_values(ascending=False)
+    extra = [(int(y), int(m)) for (y, m) in by_month.index if (int(y), int(m)) not in picks]
+    picks += extra[:max_extra]
+
+    out = []
+    for y, m in sorted(set(picks)):
+        lo = max(pd.Timestamp(y, m, 1), start)
+        hi = min(lo + pd.offsets.MonthEnd(0) + pd.Timedelta(hours=23), end)
+        idx = pd.date_range(lo, hi, freq="h")
+        r = raw.reindex(idx); d = repl.reindex(idx); f = final.reindex(idx)
+        rnd = lambda s_: [None if np.isnan(v) else round(float(v), 1) for v in s_.to_numpy()]
+        out.append({
+            "year": y, "month": m, "start": str(idx[0]),
+            "src": src_codes(r["TMP_F"].to_numpy(), d["TMP_F"].to_numpy(), f["TMP_F"].to_numpy()),
+            "tmp_raw": rnd(r["TMP_F"]), "tmp_final": rnd(f["TMP_F"]),
+            "dew_raw": rnd(r["DEW_F"]), "dew_final": rnd(f["DEW_F"]),
+        })
+    return out
 
 
 def _build_data_story(count_res, count_repl, count_interp, max_interp, events,
