@@ -287,64 +287,116 @@ def fetch_years_incremental(
                     last_beat = _time.monotonic()
 
 
-def get_available_years(
+def probe_years(
     station_id: str,
     year_range,
-    max_workers: int = 20,
-    timeout: int = 8,
+    max_workers: int = 6,
+    timeout: int = 10,
     cache_dir: str = "",
-) -> list[int]:
+) -> tuple[list[int], list[int]]:
     """
-    Probe which years have data for a station via parallel HEAD requests.
-    Result is cached to {cache_dir}/{station_id}_avail.json so repeat
-    calls (station switch, page reload) are instant.
-    Returns sorted list of years where the file exists (HTTP 200).
-    """
-    import json, time as _t
+    Which years NOAA has a file for, via HEAD requests.
+    Returns (available, unverified): unverified years could not be checked
+    (timeout, rate limit, server error) even after retries. They are never
+    cached, so the next call checks them again, and callers should treat them
+    as possibly available rather than as missing.
 
-    # ── try disk cache first ──────────────────────────────────
+    Cache: {cache_dir}/{station_id}_avail2.json keeps a per-year answer
+    ("have" / "missing") with the time it was checked. "have" is re-checked
+    after 30 days; "missing" after 7 days, or 1 day for the last two years,
+    when NOAA is still adding files. Only definite answers (200 / 404) are stored.
+
+    The saved history is compared with each re-check:
+    - A year that had a file and now gets 404 is not marked missing straight
+      away (NOAA does not remove past years): it stays available and is
+      checked again next time. It only becomes missing after two 404s in a row.
+    - If a re-check gets no answer, the last saved answer is used.
+    """
+    import json, random, time as _t
+
+    years = list(year_range)
+    if not years:
+        return [], []
+    now = _t.time()
+    this_year = _t.gmtime(now).tm_year
+
+    def _fresh(entry: dict, year: int) -> bool:
+        age = now - entry.get("ts", 0)
+        if entry.get("s") == "have":
+            return age < 30 * 86400 and not entry.get("miss1")
+        return age < (86400 if year >= this_year - 1 else 7 * 86400)
+
+    cache: dict[str, dict] = {}
     cache_path = None
     if cache_dir:
         os.makedirs(cache_dir, exist_ok=True)
-        cache_path = os.path.join(cache_dir, f"{station_id}_avail.json")
-        if os.path.exists(cache_path):
-            try:
-                payload = json.loads(open(cache_path).read())
-                # refresh once a week — NOAA rarely adds past-year files
-                if _t.time() - payload.get("ts", 0) < 7 * 86400:
-                    return payload["years"]
-            except Exception:
-                pass
+        cache_path = os.path.join(cache_dir, f"{station_id}_avail2.json")
+        try:
+            cache = json.loads(open(cache_path).read()).get("years", {})
+        except Exception:
+            cache = {}
 
-    # ── fetch via HEAD requests ───────────────────────────────
-    years = list(year_range)
-    if not years:
-        return []
+    known = {y: cache[str(y)]["s"] for y in years
+             if str(y) in cache and _fresh(cache[str(y)], y)}
+    todo = [y for y in years if y not in known]
+
+    def _decide(year: int, state: str):
+        """Combine a fresh answer with the saved one for this year."""
+        old = cache.get(str(year), {})
+        if state == "missing" and old.get("s") == "have":
+            if old.get("miss1"):                       # second 404 in a row
+                return "missing", {"s": "missing", "ts": int(now)}
+            return "have", {**old, "miss1": int(now)}  # keep, check again next time
+        return state, {"s": state, "ts": int(now)}
 
     def _check(year: int):
         url = f"{BASE}/by-year/{year}/psv/GHCNh_{station_id}_{year}.psv"
+        for attempt in range(3):
+            try:
+                r = _get_session().head(url, timeout=timeout, allow_redirects=True)
+                if r.status_code == 200:
+                    return year, "have"
+                if r.status_code == 404:
+                    return year, "missing"
+                # 429 / 5xx / anything else: not an answer, try again
+            except Exception:
+                pass
+            _t.sleep(0.6 * (2 ** attempt) + random.random() * 0.4)
+        return year, "unknown"
+
+    if todo:
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(todo))) as pool:
+            for year, state in pool.map(_check, todo):
+                if state == "unknown":
+                    old = cache.get(str(year))
+                    if old:                    # no answer now: fall back to the saved one
+                        known[year] = old["s"]
+                    continue
+                known[year], cache[str(year)] = _decide(year, state)
+
+    if cache_path and todo:
         try:
-            r = _get_session().head(url, timeout=timeout, allow_redirects=True)
-            return year if r.status_code == 200 else None
-        except Exception:
-            return None
-
-    n_workers = min(max_workers, len(years))
-    with ThreadPoolExecutor(max_workers=n_workers) as pool:
-        results = list(pool.map(_check, years))
-
-    available = sorted(y for y in results if y is not None)
-
-    # ── save to disk cache ────────────────────────────────────
-    if cache_path:
-        try:
-            open(cache_path, "w").write(
-                json.dumps({"years": available, "ts": int(_t.time())})
-            )
+            tmp = cache_path + ".tmp"
+            open(tmp, "w").write(json.dumps({"years": cache}))
+            os.replace(tmp, cache_path)
         except Exception:
             pass
 
-    return available
+    available = sorted(y for y, s in known.items() if s == "have")
+    unverified = sorted(y for y in years if y not in known)
+    return available, unverified
+
+
+def get_available_years(
+    station_id: str,
+    year_range,
+    max_workers: int = 6,
+    timeout: int = 10,
+    cache_dir: str = "",
+) -> list[int]:
+    """Years NOAA has a file for, plus years that could not be checked (see probe_years)."""
+    have, unverified = probe_years(station_id, year_range, max_workers, timeout, cache_dir)
+    return sorted(set(have) | set(unverified))
 
 
 def fetch_year_to_memory(

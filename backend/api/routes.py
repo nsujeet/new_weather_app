@@ -534,10 +534,14 @@ _AVAIL_CACHE_DIR = os.path.join(os.path.dirname(__file__), "..", ".avail_cache")
 
 @router.get("/availability")
 def check_availability(station_id: str, year_start: int = 2000, year_end: int = 2025):
-    from pipeline.download import get_available_years
-    years = get_available_years(station_id, range(year_start, year_end + 1),
-                                cache_dir=_AVAIL_CACHE_DIR)
-    return {"station_id": station_id, "available_years": sorted(years)}
+    from pipeline.download import probe_years
+    have, unverified = probe_years(station_id, range(year_start, year_end + 1),
+                                   cache_dir=_AVAIL_CACHE_DIR)
+    # Years NOAA did not answer for are listed as available too (the download
+    # reports them if they turn out to be missing) and flagged as unverified.
+    return {"station_id": station_id,
+            "available_years": sorted(set(have) | set(unverified)),
+            "unverified_years": unverified}
 
 
 @router.get("/bulk-availability")
@@ -561,7 +565,9 @@ def bulk_availability(station_ids: str, year_start: int = 2015, year_end: int = 
         except Exception:
             return sid, []
 
-    with ThreadPoolExecutor(max_workers=min(len(ids), 10)) as pool:
+    # At most 4 stations at once (each probes 6 years at a time) so NOAA
+    # doesn't rate-limit us; a rate-limited year used to be cached as "no data".
+    with ThreadPoolExecutor(max_workers=min(len(ids), 4)) as pool:
         results = dict(pool.map(_check, ids))
 
     return {"availability": results}

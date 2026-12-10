@@ -42,7 +42,7 @@ export default function YearsStage() {
       <p className="text-xs text-gray-400 mb-3">
         {loading ? "Checking NOAA availability…" :
           `${selectedYears.length} selected · ${cachedYears.length} in memory · ${availableYears.length} available on NOAA`}
-        {" · "}✓ = in memory · × = no data
+        {" · "}✓ = in memory · × = NOAA reports no data (click to try anyway)
       </p>
 
       {/* Quick-select buttons */}
@@ -73,11 +73,13 @@ export default function YearsStage() {
           return (
             <button
               key={yr}
-              onClick={() => isAvail && toggleYear(yr)}
-              disabled={!isAvail}
+              onClick={() => !loading && toggleYear(yr)}
+              title={!isAvail ? "NOAA reports no file for this year. Select to try the download anyway." : undefined}
               className={`text-xs py-1 rounded font-mono transition-colors ${
-                !isAvail
-                  ? "bg-[#0f1117] text-[#3e4160] cursor-not-allowed"
+                !isAvail && isSel
+                  ? "bg-[#4a3a12] border border-[#f59e0b] text-[#fbbf24]"
+                  : !isAvail
+                  ? "bg-[#0f1117] text-[#3e4160] hover:text-[#8b90a8] hover:border-[#f59e0b] border border-transparent"
                   : isSel
                   ? "bg-[#4f8ef7] text-white"
                   : "bg-[#1a1d27] border border-[#2e3148] text-[#8b90a8] hover:border-[#4f8ef7]"
@@ -88,6 +90,14 @@ export default function YearsStage() {
           );
         })}
       </div>
+
+      {selectedYears.some((y) => !avail.has(y)) && !loading && (
+        <p className="text-xs mb-3" style={{ color: "#fbbf24" }}>
+          {selectedYears.filter((y) => !avail.has(y)).sort().join(", ")}: NOAA reported no file for{" "}
+          {selectedYears.filter((y) => !avail.has(y)).length === 1 ? "this year" : "these years"}. The download
+          will try anyway and tell you if a year really has no data.
+        </p>
+      )}
 
       <button
         onClick={() => advanceTo("fetch")}
