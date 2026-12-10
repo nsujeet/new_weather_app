@@ -5,6 +5,8 @@
 import { useState, useEffect } from "react";
 import { useStore, useResultsStale } from "../store";
 import { getPsychroChart, getScatterData, getHeatmapData, getFreezingData, downloadResults } from "../api";
+import type { PsychroOptions } from "../api";
+import PsychroControls from "../components/PsychroControls";
 import type { OmStat, AshraConditionResult } from "../api";
 import Card from "../components/Card";
 import WeatherScatter from "../components/WeatherScatter";
@@ -271,10 +273,10 @@ export default function ResultsStage() {
     return years.length > 1 ? `${years[0]}–${years[years.length - 1]}` : String(years[0]);
   };
 
-  const loadChart = async () => {
+  const loadChart = async (opts?: PsychroOptions) => {
     setChartLoading(true); setChartError(null);
     try {
-      const r = await getPsychroChart(token, units);
+      const r = await getPsychroChart(token, units, opts);
       setChartSrc(`data:image/png;base64,${r.image_b64}`);
     } catch (e: unknown) {
       setChartError(e instanceof Error ? e.message : "Chart failed");
@@ -901,25 +903,17 @@ export default function ResultsStage() {
 
       {/* ── Psychrometric chart ──────────────────────────────── */}
       <Card title="Psychrometric Chart">
-        {!chartSrc && (
-          <button
-            onClick={loadChart}
-            disabled={chartLoading}
-            className="w-full bg-gray-100 hover:bg-gray-200 disabled:opacity-50 text-gray-700 font-medium py-2 px-4 rounded-lg text-sm transition-colors"
-          >
-            {chartLoading ? "Rendering…" : "▶ Generate Psychrometric Chart"}
-          </button>
-        )}
+        <PsychroControls key={units} units={units === "C" ? "C" : "F"}
+                         designDb={nTdb} designMcwb={nMcwb} pctLabel={selAcf.label}
+                         loading={chartLoading} onDraw={loadChart} />
         {chartError && <p className="text-red-500 text-sm mt-2">{chartError}</p>}
         {chartSrc && (
           <>
-            <img src={chartSrc} alt="Psychrometric chart" className="w-full rounded-lg mt-2" />
-            <button
-              onClick={() => setChartSrc(null)}
-              className="mt-2 text-xs text-gray-400 hover:text-gray-600"
-            >
-              ✕ Clear
-            </button>
+            <img src={chartSrc} alt="Psychrometric chart" className="w-full rounded-lg mt-3" />
+            <div className="flex gap-4 mt-2">
+              <a href={chartSrc} download={`psychrometric_${meta.station_id}.png`} className="text-xs text-blue-400 hover:underline">⬇ Download PNG</a>
+              <button onClick={() => setChartSrc(null)} className="text-xs text-gray-400 hover:text-gray-600">✕ Clear</button>
+            </div>
           </>
         )}
       </Card>

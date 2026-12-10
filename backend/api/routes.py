@@ -46,6 +46,7 @@ from api.models import (
     AvailabilityRequest,
     FetchRequest,
     ProcessRequest,
+    PsychroOptions,
     DesignConditionsRequest,
 )
 
@@ -125,7 +126,36 @@ def _get_cached_df(cache_key: str, gz: "bytes | str") -> "pd.DataFrame":
 # max_tasks_per_child=1 forces the worker process to exit after each chart,
 # freeing matplotlib's ~100MB resident memory back to the OS.
 
-def _psychro_worker(gz_bytes: "bytes | str", elevation_ft: float, station_name: str, unit_system: str) -> "bytes | None":
+def _psychro_kwargs(opts: "dict | None", unit_system: str) -> dict:
+    """Map the app's chart options onto create_simple_psychrometric_chart arguments."""
+    if not opts:
+        return {}
+    kw: dict = {"show_dew_point": bool(opts.get("show_dew_point"))}
+    for key, name in (("sea", "SEA"), ("customer", "Customer")):
+        pt = opts.get(key) or {}
+        if pt.get("t1_tdb") is None or pt.get("t1_twb") is None:
+            continue
+        if pt["t1_twb"] > pt["t1_tdb"]:
+            raise ValueError(f"{name} T1 wet bulb can't be higher than its dry bulb.")
+        kw[f"T1_{name}_Tdb"] = float(pt["t1_tdb"])
+        kw[f"T1_{name}_Twb"] = float(pt["t1_twb"])
+        if pt.get("description"):
+            kw[f"T1_{name}_description"] = str(pt["description"])[:60]
+        if pt.get("t2_tdb") is not None:
+            kw[f"T2_{name}_Tdb"] = float(pt["t2_tdb"])
+        kw[f"show_{name}_Cooling_path"] = bool(pt.get("show_cooling_path", True))
+        if unit_system == "IP":
+            kw[f"show_T1_{name}_only"] = not kw[f"show_{name}_Cooling_path"]
+            kw[f"show_{name}_axis_lines"] = bool(pt.get("show_axis_lines"))
+    if unit_system == "IP":
+        kw["show_enthalpy_line"] = bool(opts.get("show_enthalpy_line"))
+        if opts.get("fit_all"):
+            kw.update(tdb_min=None, tdb_max=None, w_max=None)
+    return kw
+
+
+def _psychro_worker(gz_bytes: "bytes | str", elevation_ft: float, station_name: str, unit_system: str,
+                    opts: "dict | None" = None) -> "bytes | None":
     """Run in an isolated subprocess so matplotlib memory is freed on exit."""
     import gzip, io
     import pandas as _pd
@@ -141,6 +171,7 @@ def _psychro_worker(gz_bytes: "bytes | str", elevation_ft: float, station_name: 
             location_name=station_name,
             output_file=None,
             unit_system="SI",
+            **_psychro_kwargs(opts, "SI"),
         )
     else:
         # Same chart as tiac-agent (tiac_tools/simple_psychrometric_chart.py), °F only.
@@ -150,6 +181,7 @@ def _psychro_worker(gz_bytes: "bytes | str", elevation_ft: float, station_name: 
             elevation_ft=elevation_ft,
             location_name=station_name,
             unit_system="IP",
+            **_psychro_kwargs(opts, "IP"),
         )
     try:
         import matplotlib.pyplot as _plt
@@ -774,9 +806,19 @@ def get_result(token: str):
 
 @router.get("/chart/psychrometric")
 async def psychrometric_chart(token: str, units: str = "F"):
+    return await _render_psychro(token, units, None)
+
+
+@router.post("/chart/psychrometric")
+async def psychrometric_chart_custom(opts: PsychroOptions, token: str, units: str = "F"):
+    """Same chart, with SEA / Customer design points, cooling paths and extra lines."""
+    return await _render_psychro(token, units, opts.model_dump())
+
+
+async def _render_psychro(token: str, units: str, opts: "dict | None"):
     stored = _result_store.get(token)
     if not stored or "hourly_df_json" not in stored:
-        return JSONResponse({"error": "Token not found"}, status_code=404)
+        return JSONResponse({"error": "Results have expired. Re-run the analysis, then draw the chart again."}, status_code=404)
 
     meta = stored.get("meta", {})
     loop = asyncio.get_event_loop()
@@ -788,7 +830,10 @@ async def psychrometric_chart(token: str, units: str = "F"):
             float(meta.get("site_ele_ft", 0)),
             str(meta.get("station_name", "")),
             "SI" if units.upper() == "C" else "IP",
+            opts,
         )
+    except ValueError as e:                     # bad input, e.g. a point off the chart
+        return JSONResponse({"error": str(e)}, status_code=422)
     except Exception as e:
         return JSONResponse({"error": f"chart failed: {e}"}, status_code=500)
 

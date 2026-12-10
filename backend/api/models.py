@@ -56,3 +56,22 @@ class DesignConditionsRequest(BaseModel):
     acf: float = 1.0
     year_start: int = 2000
     year_end: int = 2024
+
+
+class PsychroPoint(BaseModel):
+    """One design point: T1 (dry bulb + wet bulb) and an optional T2 (leaving dry bulb).
+    Temperatures are in the units of the request (°F or °C)."""
+    t1_tdb: Optional[float] = None
+    t1_twb: Optional[float] = None
+    t2_tdb: Optional[float] = None
+    description: Optional[str] = None
+    show_cooling_path: bool = True     # T1 -> (dew point ->) T2; off = T1 point only
+    show_axis_lines: bool = False      # constant dry bulb + wet bulb lines through T1 (°F chart)
+
+
+class PsychroOptions(BaseModel):
+    sea: PsychroPoint = PsychroPoint()
+    customer: PsychroPoint = PsychroPoint()
+    show_dew_point: bool = False
+    show_enthalpy_line: bool = False   # constant enthalpy through each T1 (°F chart)
+    fit_all: bool = False              # widen the range so every hour and point fits (°F chart)

@@ -123,7 +123,7 @@ def create_simple_psychrometric_chart(
     # Calculate pressure from elevation
     if is_si:
         # SI units: pressure in Pa, elevation in meters
-        pressure_Pa = 101325 * (1 - 0.0000065 * elevation_m) ** 5.2559
+        pressure_Pa = 101325 * (1 - 2.25577e-5 * elevation_m) ** 5.2559  # standard atmosphere, metres
         pressure_psia_display = pressure_Pa * 0.000145038  # for display only
         pressure_inHg = pressure_psia_display / 0.491154
     else:

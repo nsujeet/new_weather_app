@@ -225,8 +225,23 @@ export const scoreFilters = (token: string, excludeQualityCodes: string[] = ["2"
   }>(`/score-filters?${params}`).then((r) => r.data);
 };
 
-export const getPsychroChart = (token: string, units = "F") =>
-  http.get<{ image_b64: string; format: string }>("/chart/psychrometric", { params: { token, units } }).then((r) => r.data);
+export interface PsychroPoint {
+  t1_tdb?: number | null; t1_twb?: number | null; t2_tdb?: number | null;
+  description?: string; show_cooling_path?: boolean; show_axis_lines?: boolean;
+}
+export interface PsychroOptions {
+  sea?: PsychroPoint; customer?: PsychroPoint;
+  show_dew_point?: boolean; show_enthalpy_line?: boolean; fit_all?: boolean;
+}
+
+/** Plain chart (GET), or with design points and extra lines (POST). Errors
+ *  carry the server's message, e.g. "SEA T1 ... is outside the chart range". */
+export const getPsychroChart = (token: string, units = "F", opts?: PsychroOptions) =>
+  (opts
+    ? http.post<{ image_b64: string; format: string }>("/chart/psychrometric", opts, { params: { token, units } })
+    : http.get<{ image_b64: string; format: string }>("/chart/psychrometric", { params: { token, units } }))
+    .then((r) => r.data)
+    .catch((e) => { throw new Error(e?.response?.data?.error ?? e?.message ?? "Chart failed"); });
 
 export const getScatterData = (token: string, units = "F") =>
   http.get<{ points: { x: number; y: number }[]; units: string }>("/chart/scatter-data", { params: { token, units } }).then((r) => r.data);
