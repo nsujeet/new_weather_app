@@ -75,3 +75,13 @@ class PsychroOptions(BaseModel):
     show_dew_point: bool = False
     show_enthalpy_line: bool = False   # constant enthalpy through each T1
     fit_all: bool = False              # widen the range so every hour and point fits
+    # Chart settings; None = the chart's default. Temperatures and bin sizes are in the
+    # chart's units (°F or °C, from the request's `units`); humidity ratio is lb/lb = kg/kg.
+    elevation_ft: Optional[float] = None   # always feet; None = site elevation
+    tdb_min: Optional[float] = None
+    tdb_max: Optional[float] = None
+    w_min: Optional[float] = None
+    w_max: Optional[float] = None
+    bin_size_db: Optional[float] = None
+    bin_size_wb: Optional[float] = None
+    dot_size: Optional[float] = None

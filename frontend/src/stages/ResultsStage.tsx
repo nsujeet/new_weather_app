@@ -7,6 +7,7 @@ import { useStore, useResultsStale } from "../store";
 import { getPsychroChart, getScatterData, getHeatmapData, getFreezingData, downloadResults } from "../api";
 import type { PsychroOptions } from "../api";
 import PsychroControls from "../components/PsychroControls";
+import type { ChartSource } from "../components/PsychroControls";
 import type { OmStat, AshraConditionResult } from "../api";
 import Card from "../components/Card";
 import WeatherScatter from "../components/WeatherScatter";
@@ -175,8 +176,7 @@ export default function ResultsStage() {
   const [omScatterPts,    setOmScatterPts]    = useState<{x:number;y:number}[]|null>(null);
   const [omHeatCells,     setOmHeatCells]     = useState<{month:string;year:number;value:number}[]|null>(null);
   const [omFreezeBars,    setOmFreezeBars]    = useState<{week:number;hours:number}[]|null>(null);
-  const [omChartSrc,      setOmChartSrc]      = useState<string | null>(null);
-  const [omChartLoading,  setOmChartLoading]  = useState(false);
+  const [chartLabel,      setChartLabel]      = useState("noaa");
 
   // Auto-load NOAA charts whenever the process token changes (includes first mount
   // and navigation back to this stage after re-processing).
@@ -273,25 +273,18 @@ export default function ResultsStage() {
     return years.length > 1 ? `${years[0]}–${years[years.length - 1]}` : String(years[0]);
   };
 
-  const loadChart = async (opts?: PsychroOptions) => {
+  const omToken = omResult?.om_token;
+  const loadChart = async (opts: PsychroOptions | undefined, chartUnits: "F" | "C", source: ChartSource) => {
+    const t = source === "era5" ? omToken : token;
+    if (!t) return;
     setChartLoading(true); setChartError(null);
     try {
-      const r = await getPsychroChart(token, units, opts);
+      const r = await getPsychroChart(t, chartUnits, opts);
       setChartSrc(`data:image/png;base64,${r.image_b64}`);
+      setChartLabel(source === "era5" ? "era5" : meta.station_id);
     } catch (e: unknown) {
       setChartError(e instanceof Error ? e.message : "Chart failed");
     } finally { setChartLoading(false); }
-  };
-
-  const omToken = omResult?.om_token;
-  const loadOmChart = async () => {
-    if (!omToken) return;
-    setOmChartLoading(true);
-    try {
-      const r = await getPsychroChart(omToken, units);
-      setOmChartSrc(`data:image/png;base64,${r.image_b64}`);
-    } catch { /* ignore */ }
-    finally { setOmChartLoading(false); }
   };
 
   return (
@@ -737,24 +730,9 @@ export default function ResultsStage() {
             })()}
           </div>
 
-          {/* Psychro chart */}
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Psychrometric chart</p>
-            {!omChartSrc && (
-              <button onClick={loadOmChart} disabled={omChartLoading}
-                className="w-full bg-gray-100 hover:bg-gray-200 disabled:opacity-50 text-gray-700 font-medium py-2 px-4 rounded-lg text-sm transition-colors">
-                {omChartLoading ? "Rendering…" : "▶ Generate OM Psychrometric Chart"}
-              </button>
-            )}
-            {omChartSrc && (
-              <>
-                <img src={omChartSrc} alt="OM Psychrometric chart" className="w-full rounded-lg mt-2" />
-                <button onClick={() => setOmChartSrc(null)} className="mt-2 text-xs text-gray-400 hover:text-gray-600">
-                  ✕ Clear
-                </button>
-              </>
-            )}
-          </div>
+          <p className="text-xs text-gray-500">
+            Psychrometric chart for ERA5: choose <strong>ERA5</strong> under "Weather data" in the Psychrometric Chart card below.
+          </p>
         </Card>
       )}
 
@@ -903,15 +881,17 @@ export default function ResultsStage() {
 
       {/* ── Psychrometric chart ──────────────────────────────── */}
       <Card title="Psychrometric Chart">
-        <PsychroControls key={units} units={units === "C" ? "C" : "F"}
+        <PsychroControls key={units} appUnits={units === "C" ? "C" : "F"}
                          designDb={nTdb} designMcwb={nMcwb} pctLabel={selAcf.label}
+                         siteElevFt={meta.site_ele_ft ?? null}
+                         era5Available={!!omToken} era5ElevFt={omResult?.elevation_ft ?? null}
                          loading={chartLoading} onDraw={loadChart} />
         {chartError && <p className="text-red-500 text-sm mt-2">{chartError}</p>}
         {chartSrc && (
           <>
             <img src={chartSrc} alt="Psychrometric chart" className="w-full rounded-lg mt-3" />
             <div className="flex gap-4 mt-2">
-              <a href={chartSrc} download={`psychrometric_${meta.station_id}.png`} className="text-xs text-blue-400 hover:underline">⬇ Download PNG</a>
+              <a href={chartSrc} download={`psychrometric_${chartLabel}.png`} className="text-xs text-blue-400 hover:underline">⬇ Download PNG</a>
               <button onClick={() => setChartSrc(null)} className="text-xs text-gray-400 hover:text-gray-600">✕ Clear</button>
             </div>
           </>

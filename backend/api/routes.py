@@ -149,6 +149,34 @@ def _psychro_kwargs(opts: "dict | None", unit_system: str) -> dict:
     kw["show_enthalpy_line"] = bool(opts.get("show_enthalpy_line"))
     if opts.get("fit_all"):
         kw.update(tdb_min=None, tdb_max=None, w_max=None)
+
+    # Chart range: explicit values win over "fit all" for that edge
+    for k in ("tdb_min", "tdb_max", "w_min", "w_max"):
+        if opts.get(k) is not None:
+            kw[k] = float(opts[k])
+    lo, hi = kw.get("tdb_min"), kw.get("tdb_max")
+    if isinstance(lo, float) and isinstance(hi, float) and lo >= hi:
+        raise ValueError("Dry bulb min must be lower than dry bulb max.")
+    lo, hi = kw.get("w_min"), kw.get("w_max")
+    if isinstance(lo, float) and isinstance(hi, float) and lo >= hi:
+        raise ValueError("Humidity ratio min must be lower than max.")
+    if kw.get("w_min") is not None and not 0 <= kw["w_min"] < 0.2:
+        raise ValueError("Humidity ratio min must be between 0 and 0.2.")
+    if isinstance(kw.get("w_max"), float) and not 0 < kw["w_max"] <= 0.2:
+        raise ValueError("Humidity ratio max must be between 0 and 0.2.")
+
+    # Bin sizes come in chart units; the chart function takes them in °F
+    to_f = 9 / 5 if unit_system == "SI" else 1.0
+    for k in ("bin_size_db", "bin_size_wb"):
+        v = opts.get(k)
+        if v is not None:
+            if not 0.05 <= v <= 50:
+                raise ValueError("Bin sizes must be between 0.05 and 50 degrees.")
+            kw[k] = float(v) * to_f
+    if opts.get("dot_size") is not None:
+        if not 1 <= opts["dot_size"] <= 300:
+            raise ValueError("Bubble size must be between 1 and 300.")
+        kw["scatter_dot_size"] = float(opts["dot_size"])
     return kw
 
 
@@ -808,13 +836,18 @@ async def _render_psychro(token: str, units: str, opts: "dict | None"):
         return JSONResponse({"error": "Results have expired. Re-run the analysis, then draw the chart again."}, status_code=404)
 
     meta = stored.get("meta", {})
+    elevation_ft = float(meta.get("site_ele_ft", 0))
+    if opts and opts.get("elevation_ft") is not None:
+        elevation_ft = float(opts["elevation_ft"])
+        if not -1500 <= elevation_ft <= 30000:
+            return JSONResponse({"error": "Elevation must be between -1,500 and 30,000 ft."}, status_code=422)
     loop = asyncio.get_event_loop()
     try:
         plot_bytes = await loop.run_in_executor(
             _psychro_executor,
             _psychro_worker,
             stored["hourly_df_json"],           # pass compressed bytes directly
-            float(meta.get("site_ele_ft", 0)),
+            elevation_ft,
             str(meta.get("station_name", "")),
             "SI" if units.upper() == "C" else "IP",
             opts,
@@ -1121,6 +1154,7 @@ def _openmeteo_sync(lat: float, lon: float, year_start: int, year_end: int, unit
         "yearly":        yearly_rows,
         "winterization": {"no_freeze_start": wint_start, "no_freeze_end": wint_end},
         "om_token":      om_token,
+        "elevation_ft":  round(ele_m * 3.28084, 1),
     }
 
 

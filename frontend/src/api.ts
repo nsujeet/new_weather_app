@@ -159,6 +159,7 @@ export interface OmResult {
     no_freeze_end: string | null;
   };
   om_token?: string;
+  elevation_ft?: number;
 }
 
 // ── API calls ────────────────────────────────────────────────────
@@ -232,6 +233,12 @@ export interface PsychroPoint {
 export interface PsychroOptions {
   sea?: PsychroPoint; customer?: PsychroPoint;
   show_dew_point?: boolean; show_enthalpy_line?: boolean; fit_all?: boolean;
+  /** Chart settings; omitted = chart default. Temperatures and bin sizes in the chart's units. */
+  elevation_ft?: number | null;
+  tdb_min?: number | null; tdb_max?: number | null;
+  w_min?: number | null; w_max?: number | null;
+  bin_size_db?: number | null; bin_size_wb?: number | null;
+  dot_size?: number | null;
 }
 
 /** Plain chart (GET), or with design points and extra lines (POST). Errors
