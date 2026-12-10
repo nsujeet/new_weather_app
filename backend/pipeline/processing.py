@@ -67,7 +67,7 @@ class ProcessingResult:
 def process(
     df6:              pd.DataFrame,
     end_year:         int | str,
-    clip_lower_f:     float = 5.0,
+    clip_lower_f:     float | None = None,
     clip_upper_f:     float | None = None,
     clip_lower_dew_f: float | None = None,
     clip_upper_dew_f: float | None = None,
@@ -80,9 +80,9 @@ def process(
     Args:
         df6:              filtered DataFrame from filtering.apply_filter()
         end_year:         MaxYear / EndYear from config
-        clip_lower_f:     clip TMP_F (dry bulb) below this → NaN (default 5°F)
+        clip_lower_f:     clip TMP_F (dry bulb) below this → NaN (None = no lower limit)
         clip_upper_f:     clip TMP_F above this → NaN (None = no upper clip)
-        clip_lower_dew_f: clip DEW_F below this → NaN (None = use clip_lower_f)
+        clip_lower_dew_f: clip DEW_F below this → NaN (None = no lower limit)
         clip_upper_dew_f: clip DEW_F above this → NaN (None = use clip_upper_f)
 
     Returns:
@@ -93,7 +93,9 @@ def process(
     result = ProcessingResult()
     messages = []
 
-    dew_lower = clip_lower_dew_f if clip_lower_dew_f is not None else clip_lower_f
+    # No fallback to the dry-bulb limit: dew points are often far below the dry bulb,
+    # so a dry-bulb floor would discard genuine dry-air readings.
+    dew_lower = clip_lower_dew_f
     dew_upper = clip_upper_dew_f if clip_upper_dew_f is not None else clip_upper_f
 
     # ── Step 1: Outlier clip + set index ──────────────────────

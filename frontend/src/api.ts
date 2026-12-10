@@ -197,9 +197,9 @@ export const processData = (
     elevation_m: number;
     filter_type?: string;
     exclude_quality_codes?: string[];
-    clip_lower_f?: number;
+    clip_lower_f?: number | null;
     clip_upper_f?: number | null;
-    clip_lower_dew_f?: number;
+    clip_lower_dew_f?: number | null;
     clip_upper_dew_f?: number | null;
     donor_strategy?: "recent" | "similar";
     donor_overrides?: Record<string, number>;

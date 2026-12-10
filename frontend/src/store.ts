@@ -76,9 +76,9 @@ export interface AppState {
   filterScores: FilterScore[] | null;
   selectedFilter: string | null;
   excludeQualityCodes: string[];
-  clipLower: number;
+  clipLower: number | null;
   clipUpper: number | null;
-  clipLowerDew: number;
+  clipLowerDew: number | null;
   clipUpperDew: number | null;
 
   // Donor-year gap filling: how the default donor is picked, and per-month
@@ -91,9 +91,9 @@ export interface AppState {
   setFilterScores: (f: FilterScore[] | null) => void;
   setSelectedFilter: (f: string) => void;
   setExcludeQualityCodes: (codes: string[]) => void;
-  setClipLower: (v: number) => void;
+  setClipLower: (v: number | null) => void;
   setClipUpper: (v: number | null) => void;
-  setClipLowerDew: (v: number) => void;
+  setClipLowerDew: (v: number | null) => void;
   setClipUpperDew: (v: number | null) => void;
 
   // Process result
@@ -147,9 +147,9 @@ const initial = {
   filterScores: null,
   selectedFilter: null,
   excludeQualityCodes: ["2", "3"],
-  clipLower: 5.0,
+  clipLower: null,           // no lower limit by default: cold readings are real
   clipUpper: null,
-  clipLowerDew: 5.0,
+  clipLowerDew: null,
   clipUpperDew: null,
   donorStrategy: "recent" as const,
   donorOverrides: {} as Record<string, number>,

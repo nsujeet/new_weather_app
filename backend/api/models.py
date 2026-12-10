@@ -39,9 +39,9 @@ class ProcessRequest(BaseModel):
     elevation_m: float = 0.0
     filter_type: Optional[str] = None      # e.g. "TYPE_3H", "FM-15"
     exclude_quality_codes: list[str] = ["2", "3"]
-    clip_lower_f: float = 5.0
+    clip_lower_f: Optional[float] = None      # None = no lower limit (real readings can be very cold)
     clip_upper_f: Optional[float] = None
-    clip_lower_dew_f: Optional[float] = None   # None = fall back to clip_lower_f
+    clip_lower_dew_f: Optional[float] = None   # None = no lower limit
     clip_upper_dew_f: Optional[float] = None   # None = fall back to clip_upper_f
     # Donor-year gap filling: how the default donor is picked, and per-month
     # choices made by the user ("YYYY-MM" -> donor year; 0 = no donor, interpolate).

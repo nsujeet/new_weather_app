@@ -113,18 +113,24 @@ export default function FilterStage() {
         <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
           Temperature clipping (°F)
         </p>
+        <p className="text-xs text-[#8b90a8] mb-2">
+          Off by default. Readings outside a limit are removed and then filled like other gaps,
+          so only set one to drop values you know are bad.
+        </p>
         <div className="space-y-2">
           {/* Dry bulb row */}
           <div className="flex flex-wrap gap-3 items-center">
             <span className="text-xs text-[#8b90a8] w-24 shrink-0">Dry bulb</span>
             <label className="flex items-center gap-1.5 text-xs text-[#8b90a8]">
+              <input type="checkbox" checked={clipLower !== null}
+                onChange={(e) => setClipLower(e.target.checked ? -40 : null)}
+                className="accent-[#4f8ef7]" />
               Lower
-              <input
-                type="number"
-                value={clipLower}
-                onChange={(e) => setClipLower(Number(e.target.value))}
-                className="w-16 px-2 py-1 rounded border border-[#2e3148] bg-[#1a1d27] text-[#c0c4d8] text-xs font-mono focus:border-[#4f8ef7] outline-none"
-              />
+              {clipLower !== null && (
+                <input type="number" value={clipLower}
+                  onChange={(e) => setClipLower(Number(e.target.value))}
+                  className="w-16 px-2 py-1 rounded border border-[#2e3148] bg-[#1a1d27] text-[#c0c4d8] text-xs font-mono focus:border-[#4f8ef7] outline-none" />
+              )}
             </label>
             <label className="flex items-center gap-1.5 text-xs text-[#8b90a8]">
               <input type="checkbox" checked={clipUpper !== null}
@@ -142,13 +148,15 @@ export default function FilterStage() {
           <div className="flex flex-wrap gap-3 items-center">
             <span className="text-xs text-[#8b90a8] w-24 shrink-0">Dew point</span>
             <label className="flex items-center gap-1.5 text-xs text-[#8b90a8]">
+              <input type="checkbox" checked={clipLowerDew !== null}
+                onChange={(e) => setClipLowerDew(e.target.checked ? -40 : null)}
+                className="accent-[#4f8ef7]" />
               Lower
-              <input
-                type="number"
-                value={clipLowerDew}
-                onChange={(e) => setClipLowerDew(Number(e.target.value))}
-                className="w-16 px-2 py-1 rounded border border-[#2e3148] bg-[#1a1d27] text-[#c0c4d8] text-xs font-mono focus:border-[#4f8ef7] outline-none"
-              />
+              {clipLowerDew !== null && (
+                <input type="number" value={clipLowerDew}
+                  onChange={(e) => setClipLowerDew(Number(e.target.value))}
+                  className="w-16 px-2 py-1 rounded border border-[#2e3148] bg-[#1a1d27] text-[#c0c4d8] text-xs font-mono focus:border-[#4f8ef7] outline-none" />
+              )}
             </label>
             <label className="flex items-center gap-1.5 text-xs text-[#8b90a8]">
               <input type="checkbox" checked={clipUpperDew !== null}
