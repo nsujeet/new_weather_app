@@ -346,6 +346,12 @@ export default function ResultsStage() {
         </div>
       )}
 
+      {/* ── How the data was prepared ─────────────────────────────── */}
+      {processResult.data_story && processResult.data_story.cells.length > 0 && (
+        // not dimmed when stale: this panel holds the controls to re-run
+        <DataStory story={processResult.data_story} token={token} />
+      )}
+
       {/* ── Design conditions (hero) ───────────────────────────── */}
       <section className={`wa-section ${stale ? "wa-stale" : ""}`}>
         <header className="wa-section-head">
@@ -449,12 +455,6 @@ export default function ResultsStage() {
           );
         })()}
       </section>
-
-      {/* ── How the data was prepared ─────────────────────────────── */}
-      {processResult.data_story && processResult.data_story.cells.length > 0 && (
-        // not dimmed when stale: this panel holds the controls to re-run
-        <DataStory story={processResult.data_story} />
-      )}
 
       {/* ── ASHRAE all stations detail (collapsible) ─────────── */}
       {ashraConditions.length > 0 && (

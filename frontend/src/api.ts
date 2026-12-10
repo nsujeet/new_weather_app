@@ -243,6 +243,12 @@ export interface PsychroOptions {
 
 /** Plain chart (GET), or with design points and extra lines (POST). Errors
  *  carry the server's message, e.g. "SEA T1 ... is outside the chart range". */
+/** Raw vs filled hourly data for any month of a process result. */
+export const getMonthSeries = (token: string, year: number, month: number) =>
+  http.get<DataStorySeries>("/process/month-series", { params: { token, year, month } })
+    .then((r) => r.data)
+    .catch((e) => { throw new Error(e?.response?.data?.error ?? e?.message ?? "Chart failed"); });
+
 export const getPsychroChart = (token: string, units = "F", opts?: PsychroOptions) =>
   (opts
     ? http.post<{ image_b64: string; format: string }>("/chart/psychrometric", opts, { params: { token, units } })

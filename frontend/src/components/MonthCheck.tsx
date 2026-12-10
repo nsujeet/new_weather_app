@@ -2,10 +2,12 @@
  * MonthCheck — for one month: why a donor year was (or wasn't) picked, and a
  * chart of the raw readings against the final filled series.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import type { DataStoryEvent, DataStorySeries } from "../api";
-import { useStore } from "../store";
+import { getMonthSeries } from "../api";
+import { useStore, useResultsStale } from "../store";
+import { useRunProcess } from "../hooks/useRunProcess";
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -13,11 +15,25 @@ const toUnit = (v: number | null, c: boolean) =>
   v == null ? null : c ? Math.round(((v - 32) * 5) / 9 * 10) / 10 : v;
 
 export default function MonthCheck({
-  year, month, event, series, units,
+  year, month, event, series: given, units, token,
 }: {
   year: number; month: number;
-  event?: DataStoryEvent; series?: DataStorySeries; units: "F" | "C";
+  event?: DataStoryEvent; series?: DataStorySeries; units: "F" | "C"; token: string;
 }) {
+  // Months not sent with the result (e.g. a few interpolated hours) are loaded on click
+  const [loaded, setLoaded] = useState<DataStorySeries | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (given) return;
+    let live = true;
+    getMonthSeries(token, year, month)
+      .then((s) => { if (live) setLoaded(s); })
+      .catch((e: Error) => { if (live) setLoadErr(e.message); });
+    return () => { live = false; };
+  }, [given, token, year, month]);
+  const series = given ?? loaded ?? undefined;
+  const stale = useResultsStale();
+  const { run, running, error: runError } = useRunProcess();
   const [field, setField] = useState<"tmp" | "dew">("tmp");
   const isC = units === "C";
   const name = `${MONTH_NAMES[month - 1]} ${year}`;
@@ -132,10 +148,21 @@ export default function MonthCheck({
           </table>
           {picked !== applied && (
             <p className="wa-pending">
-              Changed to {picked === 0 ? "no donor" : picked}. Press <strong>Re-run</strong> above to apply.
+              Changed to {picked === 0 ? "no donor" : picked}. Press <strong>Re-run</strong> below to apply.
             </p>
           )}
         </fieldset>
+      )}
+
+      {/* Re-run right above the chart, so the effect of a new choice is visible here */}
+      {stale && (
+        <div className="wa-rerun-inline">
+          <button type="button" className="wa-btn-primary" disabled={running} onClick={run}>
+            {running ? "Re-running…" : "↻ Re-run with these choices"}
+          </button>
+          <span className="text-xs wa-muted">The chart below updates after the re-run.</span>
+          {runError && <span className="text-xs" style={{ color: "#f87171" }}>{runError}</span>}
+        </div>
       )}
 
       {/* Raw vs filled */}
@@ -183,7 +210,7 @@ export default function MonthCheck({
           </p>
         </>
       ) : (
-        <p className="text-xs wa-muted mt-3">No chart for this month (only a few hours were changed).</p>
+        <p className="text-xs wa-muted mt-3">{loadErr ?? "Loading the hourly data…"}</p>
       )}
     </div>
   );

@@ -70,12 +70,13 @@ function FillRules({ strategy }: { strategy: "recent" | "similar" }) {
   );
 }
 
-export default function DataStory({ story }: { story: DataStoryT }) {
+export default function DataStory({ story, token }: { story: DataStoryT; token: string }) {
   const units = useStore((s) => s.units) === "C" ? "C" : "F";
   const seriesByKey = new Map((story.series ?? []).map((x) => [`${x.year}-${x.month}`, x]));
   const eventByKey = new Map(story.events.map((e) => [`${e.year}-${e.month}`, e]));
   const firstKey = story.series?.[0] ? `${story.series[0].year}-${story.series[0].month}` : null;
   const [sel, setSel] = useState<string | null>(firstKey);
+  const [open, setOpen] = useState(false);
   const pick = (k: string) => setSel((cur) => (cur === k ? null : k));
   const { donorStrategy, setDonorStrategy, donorOverrides, clearDonorOverrides } = useStore();
   const nOverrides = Object.keys(donorOverrides).length;
@@ -98,10 +99,19 @@ export default function DataStory({ story }: { story: DataStoryT }) {
 
   return (
     <section className="wa-section">
-      <header className="wa-section-head">
+      <button type="button" className="wa-collapse-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="wa-collapse-caret" aria-hidden>{open ? "▾" : "▸"}</span>
         <h2>How the data was prepared</h2>
-        <span className="wa-muted">{story.window[0]} → {story.window[1]} · {t.hours.toLocaleString()} hours</span>
-      </header>
+        <span className="wa-muted">
+          {fmtPct(pct(t.measured, t.hours))}% measured
+          {t.donor > 0 && <> · {filledMonths.length} month{filledMonths.length !== 1 ? "s" : ""} filled from other years</>}
+          {t.interpolated > 0 && <> · {fmtPct(pct(t.interpolated, t.hours))}% interpolated</>}
+          {nOverrides > 0 && <> · {nOverrides} choice{nOverrides !== 1 ? "s" : ""} by you</>}
+        </span>
+        <span className="wa-muted wa-collapse-hint">{open ? "Hide" : "Show details"}</span>
+      </button>
+      {open && <>
+      <p className="text-xs wa-muted mb-3">{story.window[0]} → {story.window[1]} · {t.hours.toLocaleString()} hours</p>
 
       {/* Plain-English summary */}
       <p className="wa-lede">
@@ -159,7 +169,7 @@ export default function DataStory({ story }: { story: DataStoryT }) {
               const c = byKey.get(`${y}-${i + 1}`);
               if (!c) return <span key={i} />;
               const k = `${y}-${i + 1}`;
-              const clickable = seriesByKey.has(k) || eventByKey.has(k);
+              const clickable = seriesByKey.has(k) || eventByKey.has(k) || c.interpolated > 0 || c.missing > 0;
               const label = c.donor > 0 && c.donor_year ? `'${String(c.donor_year).slice(-2)}` : "";
               return clickable ? (
                 <button key={i} type="button" className={`wa-mgrid-cell wa-mgrid-btn${sel === k ? " is-sel" : ""}`}
@@ -177,7 +187,7 @@ export default function DataStory({ story }: { story: DataStoryT }) {
         ))}
       </div>
       <p className="text-xs wa-muted mt-2">
-        Hover a month for details; click an outlined month to check it. A year label (e.g. ’21) means gaps were filled from that year.
+        Hover a month for details; click any coloured month to see its raw and filled data. A year label (e.g. ’21) means gaps were filled from that year.
       </p>
 
       {/* What was filled, in words */}
@@ -208,7 +218,7 @@ export default function DataStory({ story }: { story: DataStoryT }) {
       {sel && (() => {
         const [y, m] = sel.split("-").map(Number);
         return <MonthCheck key={sel} year={y} month={m} event={eventByKey.get(sel)}
-                           series={seriesByKey.get(sel)} units={units} />;
+                           series={seriesByKey.get(sel)} units={units} token={token} />;
       })()}
 
       {/* Removed before processing */}
@@ -222,6 +232,7 @@ export default function DataStory({ story }: { story: DataStoryT }) {
           ].filter(Boolean).join(" · ")}.
         </p>
       )}
+      </>}
     </section>
   );
 }

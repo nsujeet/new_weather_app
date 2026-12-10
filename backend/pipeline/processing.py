@@ -49,6 +49,9 @@ class ProcessingResult:
     replacement_log: list = field(default_factory=list)
     # structured view of every data change, for the frontend
     data_story: dict = field(default_factory=dict)
+    # raw / after-donor / final hourly TMP & DEW for the window, packed, so any
+    # month's before/after chart can be built on request (month_series_from_blob)
+    series_blob: bytes = b""
     total_filled:    dict = field(default_factory=dict)
 
     # window bounds
@@ -166,6 +169,11 @@ def process(
     except Exception as e:                   # the charts are a nice-to-have
         result.data_story["series"] = []
         messages.append(f"Before/after charts unavailable: {e}")
+    try:
+        result.series_blob = _pack_series(
+            raw_hourly, repl_hourly, result.df_interpolated[["TMP_F", "DEW_F"]], start_10, end_date)
+    except Exception:
+        result.series_blob = b""
     del raw_hourly, repl_hourly; _gc.collect()
 
     # ── Arrays for psychrometrics (notebook names) ─────────────
@@ -531,11 +539,6 @@ def _month_series(raw, repl, final, events, start, end, max_extra=3) -> list:
     """Hourly before/after values for months that were changed, for a visual check.
     Includes every donor-filled or no-donor month in the window, plus the months
     with the most interpolated hours."""
-    def src_codes(r, d, f):
-        return "".join(
-            "m" if not np.isnan(a) else "d" if not np.isnan(b) else "i" if not np.isnan(c) else "x"
-            for a, b, c in zip(r, d, f))
-
     picks = [(e["year"], e["month"]) for e in events
              if start.year <= e["year"] <= end.year and e["status"] in ("filled", "no_donor", "no_match", "user_skipped")]
     # months with the most interpolation
@@ -545,20 +548,65 @@ def _month_series(raw, repl, final, events, start, end, max_extra=3) -> list:
     extra = [(int(y), int(m)) for (y, m) in by_month.index if (int(y), int(m)) not in picks]
     picks += extra[:max_extra]
 
-    out = []
-    for y, m in sorted(set(picks)):
-        lo = max(pd.Timestamp(y, m, 1), start)
-        hi = min(lo + pd.offsets.MonthEnd(0) + pd.Timedelta(hours=23), end)
-        idx = pd.date_range(lo, hi, freq="h")
-        r = raw.reindex(idx); d = repl.reindex(idx); f = final.reindex(idx)
-        rnd = lambda s_: [None if np.isnan(v) else round(float(v), 1) for v in s_.to_numpy()]
-        out.append({
-            "year": y, "month": m, "start": str(idx[0]),
-            "src": src_codes(r["TMP_F"].to_numpy(), d["TMP_F"].to_numpy(), f["TMP_F"].to_numpy()),
-            "tmp_raw": rnd(r["TMP_F"]), "tmp_final": rnd(f["TMP_F"]),
-            "dew_raw": rnd(r["DEW_F"]), "dew_final": rnd(f["DEW_F"]),
-        })
-    return out
+    return [_one_month(raw, repl, final, y, m, start, end) for y, m in sorted(set(picks))]
+
+
+def _src_codes(r, d, f) -> str:
+    """Per hour: m = measured, d = from donor year, i = interpolated, x = still missing."""
+    return "".join(
+        "m" if not np.isnan(a) else "d" if not np.isnan(b) else "i" if not np.isnan(c) else "x"
+        for a, b, c in zip(r, d, f))
+
+
+def _one_month(raw, repl, final, y, m, start, end) -> dict:
+    lo = max(pd.Timestamp(y, m, 1), start)
+    hi = min(pd.Timestamp(y, m, 1) + pd.offsets.MonthEnd(0) + pd.Timedelta(hours=23), end)
+    idx = pd.date_range(lo, hi, freq="h")
+    r = raw.reindex(idx); d = repl.reindex(idx); f = final.reindex(idx)
+    rnd = lambda s_: [None if np.isnan(v) else round(float(v), 1) for v in s_.to_numpy()]
+    return {
+        "year": y, "month": m, "start": str(idx[0]),
+        "src": _src_codes(r["TMP_F"].to_numpy(), d["TMP_F"].to_numpy(), f["TMP_F"].to_numpy()),
+        "tmp_raw": rnd(r["TMP_F"]), "tmp_final": rnd(f["TMP_F"]),
+        "dew_raw": rnd(r["DEW_F"]), "dew_final": rnd(f["DEW_F"]),
+    }
+
+
+_NA16 = np.int16(-32768)
+
+
+def _pack_series(raw, repl, final, start, end) -> bytes:
+    """Window's raw / after-donor / final TMP & DEW as int16 tenths of °F, compressed (~0.5 MB)."""
+    import io
+    idx = pd.date_range(start, end, freq="h")
+    arrs = {}
+    for name, df in (("raw", raw), ("repl", repl), ("final", final)):
+        df = df.reindex(idx)
+        for col in ("TMP_F", "DEW_F"):
+            v = np.round(df[col].to_numpy(np.float64) * 10)
+            arrs[f"{name}_{col}"] = np.where(np.isnan(v), _NA16, np.clip(v, -32767, 32767)).astype(np.int16)
+    buf = io.BytesIO()
+    np.savez_compressed(buf, start=np.array([str(idx[0])]), end=np.array([str(idx[-1])]), **arrs)
+    return buf.getvalue()
+
+
+def month_series_from_blob(blob: bytes, year: int, month: int) -> "dict | None":
+    """Before/after chart data for one month, from _pack_series output."""
+    import io
+    z = np.load(io.BytesIO(blob))
+    start, end = pd.Timestamp(str(z["start"][0])), pd.Timestamp(str(z["end"][0]))
+    idx = pd.date_range(start, end, freq="h")
+    lo = pd.Timestamp(year, month, 1)
+    if lo + pd.offsets.MonthEnd(0) + pd.Timedelta(hours=23) < start or lo > end:
+        return None
+    def frame(name):
+        cols = {}
+        for col in ("TMP_F", "DEW_F"):
+            a = z[f"{name}_{col}"].astype(np.float64)
+            a[a == _NA16] = np.nan
+            cols[col] = a / 10
+        return pd.DataFrame(cols, index=idx)
+    return _one_month(frame("raw"), frame("repl"), frame("final"), year, month, start, end)
 
 
 def _build_data_story(count_res, count_repl, count_interp, max_interp, events,

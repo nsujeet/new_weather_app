@@ -732,6 +732,7 @@ def _process_sync(req: "ProcessRequest", token: str, request: "Request | None"):
     n_rows      = len(psychro.hourly_dataframe)
     proc_qa     = proc.qa
     data_story  = proc.data_story
+    series_blob = proc.series_blob
     psychro_qa  = psychro.qa
     meta_out = {
         "station_name":      meta.station_name,
@@ -780,6 +781,7 @@ def _process_sync(req: "ProcessRequest", token: str, request: "Request | None"):
         "hourly_df_json":         hourly_gz,
         "df_winterization_json":  winter_gz,
         "n_rows":                 n_rows,
+        "series_blob":            series_blob,
     })
 
     try:
@@ -811,6 +813,19 @@ async def process(req: ProcessRequest, token: str = Query(...), request: Request
 # ─────────────────────────────────────────────────────────────────
 #  /results/{token}  — fetch stored result
 # ─────────────────────────────────────────────────────────────────
+
+@router.get("/process/month-series")
+def month_series(token: str, year: int, month: int):
+    """Raw vs filled hourly data for one month of a process result (any month in the window)."""
+    from pipeline.processing import month_series_from_blob
+    stored = _result_store.get(token)
+    if not stored or not stored.get("series_blob"):
+        return JSONResponse({"error": "Results have expired. Re-run the analysis."}, status_code=404)
+    out = month_series_from_blob(stored["series_blob"], year, month)
+    if out is None:
+        return JSONResponse({"error": "That month is outside the design window."}, status_code=404)
+    return out
+
 
 @router.get("/results/{token}")
 def get_result(token: str):

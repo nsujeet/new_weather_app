@@ -546,3 +546,11 @@
 .wa-psettings > summary { cursor: pointer; font-weight: 600; color: var(--wa-text-dim); }
 .wa-prow-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 640px) { .wa-prow-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.wa-rerun-inline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding: 10px 12px; border: 1px solid #f59e0b55; background: #f59e0b12; border-radius: 10px; }
+.wa-rerun-inline .wa-btn-primary { margin: 0; }
+.wa-collapse-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; width: 100%; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; color: inherit; }
+.wa-collapse-head h2 { margin: 0; }
+.wa-collapse-head:hover h2 { color: #93c5fd; }
+.wa-collapse-caret { color: var(--wa-text-muted); width: 12px; }
+.wa-collapse-hint { margin-left: auto; font-size: 12px; }
+.wa-collapse-head[aria-expanded="true"] { margin-bottom: 12px; }
