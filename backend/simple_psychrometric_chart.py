@@ -142,7 +142,7 @@ def create_simple_psychrometric_chart(
     ok = np.isfinite(tdb) & np.isfinite(twb) & np.isfinite(w)
     tdb, twb, w = tdb[ok], twb[ok], w[ok]
 
-    # Design points: (T1 dry bulb, T1 wet bulb, T2) for SEA and Customer
+    # Design points: (T1 dry bulb, T1 wet bulb, T2) for SEGI (the T1_SEA_* arguments) and Customer
     designs = [(T1_SEA_Tdb, T1_SEA_Twb, T2_SEA_Tdb), (T1_Customer_Tdb, T1_Customer_Twb, T2_Customer_Tdb)]
     design_t = [v for d in designs for v in d if v is not None]
     design_w = [psy.GetHumRatioFromTWetBulb(a, b, p) for a, b, _ in designs if a is not None and b is not None]
@@ -378,7 +378,7 @@ def create_simple_psychrometric_chart(
         return t2 is not None and t2 >= tdb_min and (t1 - t2) > 0.5
 
     paths = [
-        ('SEA', T1_SEA_Tdb, T1_SEA_Twb, T2_SEA_Tdb, T1_SEA_description, 'blue',
+        ('SEGI', T1_SEA_Tdb, T1_SEA_Twb, T2_SEA_Tdb, T1_SEA_description, 'blue',
          show_T1_SEA_only, show_SEA_Cooling_path, show_SEA_axis_lines),
         ('Customer', T1_Customer_Tdb, T1_Customer_Twb, T2_Customer_Tdb, T1_Customer_description, 'orange',
          show_T1_Customer_only, show_Customer_Cooling_path, show_Customer_axis_lines),

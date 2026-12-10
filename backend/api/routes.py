@@ -131,12 +131,12 @@ def _psychro_kwargs(opts: "dict | None", unit_system: str) -> dict:
     if not opts:
         return {}
     kw: dict = {"show_dew_point": bool(opts.get("show_dew_point"))}
-    for key, name in (("sea", "SEA"), ("customer", "Customer")):
+    for key, name, label in (("sea", "SEA", "SEGI"), ("customer", "Customer", "Customer")):
         pt = opts.get(key) or {}
         if pt.get("t1_tdb") is None or pt.get("t1_twb") is None:
             continue
         if pt["t1_twb"] > pt["t1_tdb"]:
-            raise ValueError(f"{name} T1 wet bulb can't be higher than its dry bulb.")
+            raise ValueError(f"{label} T1 wet bulb can't be higher than its dry bulb.")
         kw[f"T1_{name}_Tdb"] = float(pt["t1_tdb"])
         kw[f"T1_{name}_Twb"] = float(pt["t1_twb"])
         if pt.get("description"):
@@ -847,7 +847,7 @@ async def psychrometric_chart(token: str, units: str = "F"):
 
 @router.post("/chart/psychrometric")
 async def psychrometric_chart_custom(opts: PsychroOptions, token: str, units: str = "F"):
-    """Same chart, with SEA / Customer design points, cooling paths and extra lines."""
+    """Same chart, with SEGI / Customer design points, cooling paths and extra lines."""
     return await _render_psychro(token, units, opts.model_dump())
 
 

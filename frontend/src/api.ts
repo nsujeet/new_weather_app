@@ -242,7 +242,7 @@ export interface PsychroOptions {
 }
 
 /** Plain chart (GET), or with design points and extra lines (POST). Errors
- *  carry the server's message, e.g. "SEA T1 ... is outside the chart range". */
+ *  carry the server's message, e.g. "SEGI T1 ... is outside the chart range". */
 /** Raw vs filled hourly data for any month of a process result. */
 export const getMonthSeries = (token: string, year: number, month: number) =>
   http.get<DataStorySeries>("/process/month-series", { params: { token, year, month } })

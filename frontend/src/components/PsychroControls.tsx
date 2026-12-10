@@ -89,7 +89,7 @@ export default function PsychroControls({
   const inUnits = (v: number | null) => (v == null ? "" : units === appUnits ? fmt(v) : conv(String(v), units));
 
   const empty: PointForm = { desc: "", t1: "", wb: "", t2: "", path: true, axis: false };
-  const [sea, setSea] = useState<PointForm>({ ...empty, desc: `SEA design (${pctLabel})`,
+  const [sea, setSea] = useState<PointForm>({ ...empty, desc: `SEGI design (${pctLabel})`,
                                               t1: inUnits(designDb), wb: inUnits(designMcwb) });
   const [cust, setCust] = useState<PointForm>({ ...empty, desc: "Customer" });
   const [dew, setDew] = useState(false);
@@ -97,7 +97,7 @@ export default function PsychroControls({
   const [fit, setFit] = useState(false);
   const [st, setSt] = useState<Settings>(NO_SETTINGS);
 
-  const useDesign = () => setSea({ ...sea, desc: `SEA design (${pctLabel})`, t1: inUnits(designDb), wb: inUnits(designMcwb) });
+  const useDesign = () => setSea({ ...sea, desc: `SEGI design (${pctLabel})`, t1: inUnits(designDb), wb: inUnits(designMcwb) });
 
   /** Switch chart units and convert everything already typed in. */
   const switchUnits = (to: Units) => {
@@ -164,7 +164,7 @@ export default function PsychroControls({
       </div>
 
       <div className="wa-pgrid">
-        <PointFields title="SEA" color="#2563eb" f={sea} set={setSea} sfx={sfx} />
+        <PointFields title="SEGI" color="#2563eb" f={sea} set={setSea} sfx={sfx} />
         <PointFields title="Customer" color="#f59e0b" f={cust} set={setCust} sfx={sfx} />
       </div>
       <div className="wa-pchecks wa-pglobal">
@@ -202,7 +202,7 @@ export default function PsychroControls({
         T1 is the entering air (dry bulb + coincident wet bulb). T2 is the leaving dry bulb: if it is below
         T1's dew point the path follows the saturation curve, otherwise it is sensible cooling only.
         {designDb != null && <> <button type="button" className="wa-linkbtn" onClick={useDesign}>
-          Fill SEA with the {pctLabel} design values ({inUnits(designDb)} / {inUnits(designMcwb)} {sfx})</button></>}
+          Fill SEGI with the {pctLabel} design values ({inUnits(designDb)} / {inUnits(designMcwb)} {sfx})</button></>}
       </p>
       <button type="button" className="wa-btn-primary wa-pdraw" disabled={loading} onClick={draw}>
         {loading ? "Rendering…" : `Draw ${source === "era5" ? "ERA5" : "NOAA"} chart`}
