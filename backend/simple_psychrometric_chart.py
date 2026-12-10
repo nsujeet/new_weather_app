@@ -1,5 +1,6 @@
 """
-Psychrometric chart (ASHRAE style, IP units) with hourly weather data and the TIAC design points.
+Psychrometric chart (ASHRAE style) with hourly weather data and the TIAC design points.
+Draws IP (°F, lb/lb, BTU/lb) or SI (°C, kg/kg, kJ/kg) with the same layout, lines and legend.
 """
 
 from io import BytesIO, StringIO
@@ -60,11 +61,11 @@ def create_simple_psychrometric_chart(
     elevation_ft: float = 0,
     location_name: str = "Location",
     output_file: str = None,  # ignored, kept so older calls still work
-    unit_system: str = "IP",  # only IP for now
-    tdb_min: float = 10.0,  # °F; None = automatic (10, lower if the data needs it)
-    tdb_max: float = 120.0,  # °F; None = automatic (120, higher if the data needs it)
+    unit_system: str = "IP",  # "IP" (°F) or "SI" (°C); temperatures below are in these units
+    tdb_min: float = "standard",  # standard = 10 °F / -10 °C; None = automatic (lower if the data needs it)
+    tdb_max: float = "standard",  # standard = 120 °F / 50 °C; None = automatic (higher if needed)
     w_min: float = 0.0,
-    w_max: float = 0.07,  # lb/lb; None = automatic (0.07, higher if the data needs it)
+    w_max: float = "standard",  # standard = 0.07 lb/lb / 0.03 kg/kg; None = automatic
     show_dew_point: bool = False,
     T1_SEA_Tdb: float = None,
     T1_SEA_Twb: float = None,
@@ -86,25 +87,46 @@ def create_simple_psychrometric_chart(
     scatter_dot_size: float = 20.0,
 ) -> dict:
     """
-    Psychrometric chart with hourly weather data and the TIAC design points, in IP units.
+    Psychrometric chart with hourly weather data and the TIAC design points, in IP or SI units.
 
-    Chart range: defaults are 10-120 °F and 0-0.07 lb/lb; change them to zoom in or out.
+    Chart range: defaults are 10-120 °F and 0-0.07 lb/lb (IP) or -10-50 °C and 0-0.03 kg/kg (SI);
+    change them to zoom in or out. elevation_ft is always in feet.
     Weather hours left outside the chart are counted in a note under it. Pass None for an
     edge to widen it automatically so every weather hour and design point fits.
 
-    weather_data: file path, Streamlit upload or DataFrame with Tdb plus Twb (or RH) columns.
+    weather_data: file path, Streamlit upload or DataFrame with Tdb plus Twb (or RH) columns,
+    in °F (Tdb/Tdb_F) or, for SI, °C (Tdb_C/Twb_C); °F data is converted for an SI chart.
     Returns {"plot_bytes": PNG bytes}.
     """
-    if str(unit_system).upper() != "IP":
-        raise ValueError("Only IP units (°F, lb/lb) are supported for now; set unit_system='IP'.")
-    psy.SetUnitSystem(psy.IP)  # psychrolib's unit setting is global; make sure it is IP here
-    temp_unit = '°F'
+    units = str(unit_system).upper()
+    if units not in ("IP", "SI"):
+        raise ValueError("unit_system must be 'IP' (°F) or 'SI' (°C).")
+    si = units == "SI"
+    psy.SetUnitSystem(psy.SI if si else psy.IP)  # psychrolib's unit setting is global; set it every call
+    temp_unit = '°C' if si else '°F'
+    ts = 2 if si else 5                    # spacing of dry bulb, wet bulb and dew point lines
+    w_tick = 0.005 if si else 0.01         # humidity ratio grid spacing
+    h_scale = 1000.0 if si else 1.0        # psychrolib enthalpy units per displayed unit (J -> kJ)
+    h_step = 10 if si else 5               # enthalpy line spacing, displayed units
+    std = dict(tdb_min=-10.0, tdb_max=50.0, w_max=0.03) if si else dict(tdb_min=10.0, tdb_max=120.0, w_max=0.07)
+    if tdb_min == "standard":
+        tdb_min = std["tdb_min"]
+    if tdb_max == "standard":
+        tdb_max = std["tdb_max"]
+    if w_max == "standard":
+        w_max = std["w_max"]
 
     pressure_inHg = 29.92 * (1 - 0.0000068753 * elevation_ft) ** 5.2559
-    p = pressure_inHg * 0.491154  # psia
+    p = pressure_inHg * 3386.389 if si else pressure_inHg * 0.491154  # Pa (SI) or psia (IP)
 
     # ---- Weather: dry bulb, wet bulb (from RH if there is no wet bulb) and humidity ratio ----
     df = _read_weather(weather_data)
+    if si:  # SI chart: use °C columns if given, otherwise convert the °F ones
+        for c in ('Tdb', 'Twb'):
+            if f'{c}_C' in df.columns:
+                df[f'{c}_F'] = pd.to_numeric(df[f'{c}_C'], errors='coerce')
+            elif f'{c}_F' in df.columns:
+                df[f'{c}_F'] = (pd.to_numeric(df[f'{c}_F'], errors='coerce') - 32) * 5 / 9
     if 'Tdb_F' not in df.columns:
         raise ValueError("Weather data needs a dry bulb column (Tdb or Tdb_F).")
     tdb = pd.to_numeric(df['Tdb_F'], errors='coerce').to_numpy(float)
@@ -128,14 +150,16 @@ def create_simple_psychrometric_chart(
     # ---- Chart range: standard range, widened to fit the data and design points ----
     all_t = np.concatenate([tdb, design_t])
     all_w = np.concatenate([w, design_w])
+    pad = 1.0 if si else 2.0
     if tdb_min is None:
-        tdb_min = min(10.0, 5 * np.floor((all_t.min() - 2) / 5)) if all_t.size else 10.0
+        tdb_min = min(std["tdb_min"], ts * np.floor((all_t.min() - pad) / ts)) if all_t.size else std["tdb_min"]
     if tdb_max is None:
-        tdb_max = max(120.0, 5 * np.ceil((all_t.max() + 2) / 5)) if all_t.size else 120.0
+        tdb_max = max(std["tdb_max"], ts * np.ceil((all_t.max() + pad) / ts)) if all_t.size else std["tdb_max"]
     if w_min is None:
         w_min = 0.0
     if w_max is None:
-        w_max = max(0.07, 0.005 * np.ceil((all_w.max() + 0.002) / 0.005)) if all_w.size else 0.07
+        w_max = (max(std["w_max"], w_tick / 2 * np.ceil((all_w.max() + w_tick / 5) / (w_tick / 2)))
+                 if all_w.size else std["w_max"])
     if not (tdb_max > tdb_min and w_max > w_min):
         raise ValueError(f"Chart range is empty: tdb {tdb_min}-{tdb_max}, w {w_min}-{w_max}.")
     span = tdb_max - tdb_min
@@ -186,7 +210,7 @@ def create_simple_psychrometric_chart(
 
     # ---- Wet bulb lines, numbered on the saturation curve (Tdb = Twb there) ----
     twb_top = t_on_curve(0.95 * w_max) if w_sat[-1] > 0.95 * w_max else tdb_max
-    twb_range = list(range(int(5 * np.ceil(tdb_min / 5)), int(twb_top) + 1, 5))
+    twb_range = list(range(int(ts * np.ceil(tdb_min / ts)), int(twb_top) + 1, ts))
     for i, twb_line in enumerate(twb_range):
         tt = np.linspace(twb_line, tdb_max, 100)
         ww = np.array([psy.GetHumRatioFromTWetBulb(t, twb_line, p) for t in tt])
@@ -195,23 +219,24 @@ def create_simple_psychrometric_chart(
             continue
         ax.plot(tt[keep], ww[keep], 'g-', alpha=0.7, linewidth=1.0,
                 label=f'Wet Bulb Temperature Lines ({temp_unit})' if i == 0 else None)
-        if keep[0] and all(abs(twb_line - b) > 2.5 for b in busy):  # skip where a callout sits
+        if keep[0] and all(abs(twb_line - b) > 0.5 * ts for b in busy):  # skip where a callout sits
             ax.annotate(f'{twb_line}', xy=(tt[0], ww[0]), xytext=(-3, 3), textcoords='offset points',
                         fontsize=12, fontweight='bold', color='green', rotation=-45, ha='right', va='bottom')
 
     # ---- Enthalpy lines: each starts a fixed distance outside the saturation curve, so the
     # numbered ends form an enthalpy scale off the curve. Range follows the visible curve. ----
-    h_unit, h_title = 'BTU/lb', 'ENTHALPY - BTU/lb'
+    h_unit = 'kJ/kg' if si else 'BTU/lb'
+    h_title = f'ENTHALPY - {h_unit}'
     sat_t = tdb_sat[on_chart]
-    sat_h = np.array([psy.GetSatAirEnthalpy(t, p) for t in sat_t])  # rises with t
+    sat_h = np.array([psy.GetSatAirEnthalpy(t, p) for t in sat_t]) / h_scale  # rises with t
     scale_gap = 0.10 * span  # room between curve and scale for the wet bulb title
     termination_points = []
     first = True
     if len(sat_h) > 1:
-        for h in range(5 * int(sat_h[0] // 5 + 1), int(sat_h[-1]) + 1, 5):
+        for h in range(h_step * int(sat_h[0] // h_step + 1), int(sat_h[-1]) + 1, h_step):
             t_start = max(tdb_min, float(np.interp(h, sat_h, sat_t)) - scale_gap)
             tt = np.linspace(t_start, tdb_max, 100)
-            ww = np.array([psy.GetHumRatioFromEnthalpyAndTDryBulb(h, t) for t in tt])
+            ww = np.array([psy.GetHumRatioFromEnthalpyAndTDryBulb(h * h_scale, t) for t in tt])
             keep = (ww >= w_min) & (ww <= w_max)
             if keep.sum() < 2:
                 continue
@@ -238,7 +263,8 @@ def create_simple_psychrometric_chart(
         ax2.tick_params(axis='y', pad=10, colors='magenta', direction='out', length=4)
         tdp_top = t_on_curve(w_max) if w_sat[-1] > w_max else tdb_max
         tick_w, tick_lab = [], []
-        for tdp in range(int(5 * np.ceil(tdb_min / 5)), int(tdp_top) + 1, 5):
+        dps = 4 if si else 5  # dew point line spacing (about the same in both units)
+        for tdp in range(int(dps * np.ceil(tdb_min / dps)), int(tdp_top) + 1, dps):
             w_dp = psy.GetHumRatioFromTWetBulb(tdp, tdp, p)
             if not (w_min <= w_dp <= w_max):
                 continue
@@ -254,8 +280,9 @@ def create_simple_psychrometric_chart(
 
     # ---- Weather hours, coloured by hours in the same dry bulb x wet bulb bin ----
     if tdb.size:
-        bins = pd.DataFrame({'db': np.floor(tdb / (bin_size_db or 3.6)),
-                             'wb': np.floor(twb / (bin_size_wb or 3.6)), 'n': 1})
+        k = 5 / 9 if si else 1.0  # bin sizes are given in °F; same physical size in °C
+        bins = pd.DataFrame({'db': np.floor(tdb / ((bin_size_db or 3.6) * k)),
+                             'wb': np.floor(twb / ((bin_size_wb or 3.6) * k)), 'n': 1})
         hours = bins.groupby(['db', 'wb'])['n'].transform('size').to_numpy()
         cmap = LinearSegmentedColormap.from_list('traffic_light', ['green', 'yellow', 'red'], N=256)
         scatter = ax.scatter(tdb, w, c=hours, cmap=cmap, vmin=0, vmax=hours.max(),
@@ -343,7 +370,7 @@ def create_simple_psychrometric_chart(
         tt = np.linspace(t1, wb1, 30)
         ww = [max(psy.GetHumRatioFromEnthalpyAndTDryBulb(h1, t), 0) for t in tt]
         ax.plot(tt, ww, color=color, linewidth=3, alpha=0.9, zorder=4,
-                label=f'Constant enthalpy through T1 ({h1:.1f} {h_unit})')
+                label=f'Constant enthalpy through T1 ({h1 / h_scale:.1f} {h_unit})')
         ax.scatter([wb1], [psy.GetHumRatioFromRelHum(wb1, 1.0, p)], color=color, s=40, zorder=5, marker='D')
 
     def has_t2(t2, t1):
@@ -399,9 +426,9 @@ def create_simple_psychrometric_chart(
         tx, ty = curve_dir(t)
         return abs(tx * (sy - cy) - ty * (sx - cx)) / np.hypot(tx, ty)
 
-    spots = [5 * k + 2.5 for k in range(int((tdb_min + scale_gap) // 5), int(twb_top // 5))
-             if tdb_min + scale_gap < 5 * k + 2.5 < twb_top - 5
-             and all(abs(5 * k + 2.5 - b) > 12 for b in busy)]
+    spots = [ts * k + ts / 2 for k in range(int((tdb_min + scale_gap) // ts), int(twb_top // ts))
+             if tdb_min + scale_gap < ts * k + ts / 2 < twb_top - ts
+             and all(abs(ts * k + ts / 2 - b) > 0.11 * span for b in busy)]
     if spots:
         t_lab = max(spots, key=band_width)
         tx, ty = curve_dir(t_lab)
@@ -412,20 +439,24 @@ def create_simple_psychrometric_chart(
 
     # ---- Axes, title, legend ----
     ax.set_xlabel(f'DRY BULB TEMPERATURE - {temp_unit}', fontsize=14, fontweight='bold')
-    ax.set_ylabel('HUMIDITY RATIO - lb water/lb dry air', fontsize=14, fontweight='bold')
+    ax.set_ylabel('HUMIDITY RATIO - ' + ('kg water/kg dry air' if si else 'lb water/lb dry air'),
+                  fontsize=14, fontweight='bold')
     ax.yaxis.tick_right()
     ax.yaxis.set_label_position('right')
-    ax.set_title(f'PSYCHROMETRIC CHART - NORMAL TEMPERATURE I-P UNITS\n'
-                 f'Elevation: {elevation_ft:.0f} ft  Barometric Pressure: {pressure_inHg:.3f} inHg\n'
-                 f'{location_name}', fontsize=16, fontweight='bold', pad=20)
+    if si:
+        site = f'Elevation: {elevation_ft * 0.3048:.0f} m  Barometric Pressure: {p / 1000:.1f} kPa'
+    else:
+        site = f'Elevation: {elevation_ft:.0f} ft  Barometric Pressure: {pressure_inHg:.3f} inHg'
+    ax.set_title(f'PSYCHROMETRIC CHART - NORMAL TEMPERATURE {"SI" if si else "I-P"} UNITS\n'
+                 f'{site}\n{location_name}', fontsize=16, fontweight='bold', pad=20)
     if hours_outside:
         ax.annotate(f'{hours_outside:,} of {tdb.size:,} weather hours fall outside the chart range and are not shown.',
                     xy=(0, 0), xycoords='axes fraction', xytext=(0, -45), textcoords='offset points',
                     fontsize=11, color='dimgray')
 
     # ---- Grid, cut at the saturation curve ----
-    x_ticks = np.arange(5 * np.ceil(tdb_min / 5), tdb_max + 1e-9, 5)
-    w_ticks = np.arange(w_min, w_max + 1e-9, 0.01)
+    x_ticks = np.arange(ts * np.ceil(tdb_min / ts), tdb_max + 1e-9, ts)
+    w_ticks = np.arange(w_min, w_max + 1e-9, w_tick)
     ax.set_xticks(x_ticks)
     ax.set_yticks(w_ticks)
     ax.grid(False)

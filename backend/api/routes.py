@@ -144,13 +144,11 @@ def _psychro_kwargs(opts: "dict | None", unit_system: str) -> dict:
         if pt.get("t2_tdb") is not None:
             kw[f"T2_{name}_Tdb"] = float(pt["t2_tdb"])
         kw[f"show_{name}_Cooling_path"] = bool(pt.get("show_cooling_path", True))
-        if unit_system == "IP":
-            kw[f"show_T1_{name}_only"] = not kw[f"show_{name}_Cooling_path"]
-            kw[f"show_{name}_axis_lines"] = bool(pt.get("show_axis_lines"))
-    if unit_system == "IP":
-        kw["show_enthalpy_line"] = bool(opts.get("show_enthalpy_line"))
-        if opts.get("fit_all"):
-            kw.update(tdb_min=None, tdb_max=None, w_max=None)
+        kw[f"show_T1_{name}_only"] = not kw[f"show_{name}_Cooling_path"]
+        kw[f"show_{name}_axis_lines"] = bool(pt.get("show_axis_lines"))
+    kw["show_enthalpy_line"] = bool(opts.get("show_enthalpy_line"))
+    if opts.get("fit_all"):
+        kw.update(tdb_min=None, tdb_max=None, w_max=None)
     return kw
 
 
@@ -162,27 +160,16 @@ def _psychro_worker(gz_bytes: "bytes | str", elevation_ft: float, station_name: 
     data = gzip.decompress(gz_bytes).decode("utf-8") if isinstance(gz_bytes, bytes) else gz_bytes
     df = _pd.read_json(io.StringIO(data), orient="records")
     df = df.rename(columns={"Tdb": "Tdb_F", "Twb": "Twb_F", "Tdp": "Tdp_F", "RH": "RH_percent"})
-    if unit_system == "SI":
-        # Legacy chart handles °C; it reads elevation in metres when unit_system is SI.
-        from simple_psychrometric_chart_si import create_simple_psychrometric_chart
-        result = create_simple_psychrometric_chart(
-            weather_data=df,
-            elevation_ft=elevation_ft * 0.3048,
-            location_name=station_name,
-            output_file=None,
-            unit_system="SI",
-            **_psychro_kwargs(opts, "SI"),
-        )
-    else:
-        # Same chart as tiac-agent (tiac_tools/simple_psychrometric_chart.py), °F only.
-        from simple_psychrometric_chart import create_simple_psychrometric_chart
-        result = create_simple_psychrometric_chart(
-            weather_data=df,
-            elevation_ft=elevation_ft,
-            location_name=station_name,
-            unit_system="IP",
-            **_psychro_kwargs(opts, "IP"),
-        )
+    # One chart for both unit systems (same as tiac-agent's tiac_tools/simple_psychrometric_chart.py,
+    # extended to draw °C); the stored weather is in °F and is converted for SI.
+    from simple_psychrometric_chart import create_simple_psychrometric_chart
+    result = create_simple_psychrometric_chart(
+        weather_data=df,
+        elevation_ft=elevation_ft,
+        location_name=station_name,
+        unit_system=unit_system,
+        **_psychro_kwargs(opts, unit_system),
+    )
     try:
         import matplotlib.pyplot as _plt
         _plt.close("all")

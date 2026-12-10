@@ -17,8 +17,8 @@ function toPoint(f: PointForm): PsychroPoint | undefined {
            show_cooling_path: f.path, show_axis_lines: f.axis };
 }
 
-function PointFields({ title, color, f, set, isF, sfx }: {
-  title: string; color: string; f: PointForm; set: (f: PointForm) => void; isF: boolean; sfx: string;
+function PointFields({ title, color, f, set, sfx }: {
+  title: string; color: string; f: PointForm; set: (f: PointForm) => void; sfx: string;
 }) {
   const field = (k: "t1" | "wb" | "t2", label: string, hint: string) => (
     <label className="wa-pfield">
@@ -44,8 +44,8 @@ function PointFields({ title, color, f, set, isF, sfx }: {
       <div className="wa-pchecks">
         <label><input type="checkbox" checked={f.path} onChange={(e) => set({ ...f, path: e.target.checked })} />
           Cooling path T1 → T2</label>
-        {isF && <label><input type="checkbox" checked={f.axis} onChange={(e) => set({ ...f, axis: e.target.checked })} />
-          Dry bulb / wet bulb lines through T1</label>}
+        <label><input type="checkbox" checked={f.axis} onChange={(e) => set({ ...f, axis: e.target.checked })} />
+          Dry bulb / wet bulb lines through T1</label>
       </div>
     </fieldset>
   );
@@ -69,7 +69,7 @@ export default function PsychroControls({ units, designDb, designMcwb, pctLabel,
   const draw = () => {
     const opts: PsychroOptions = {
       sea: toPoint(sea), customer: toPoint(cust),
-      show_dew_point: dew, show_enthalpy_line: isF && enthalpy, fit_all: isF && fit,
+      show_dew_point: dew, show_enthalpy_line: enthalpy, fit_all: fit,
     };
     const anything = opts.sea || opts.customer || dew || opts.show_enthalpy_line || opts.fit_all;
     onDraw(anything ? opts : undefined);
@@ -79,22 +79,21 @@ export default function PsychroControls({ units, designDb, designMcwb, pctLabel,
     <details className="wa-pcontrols" open>
       <summary>Design points and chart options</summary>
       <div className="wa-pgrid">
-        <PointFields title="SEA" color="#2563eb" f={sea} set={setSea} isF={isF} sfx={sfx} />
-        <PointFields title="Customer" color="#f59e0b" f={cust} set={setCust} isF={isF} sfx={sfx} />
+        <PointFields title="SEA" color="#2563eb" f={sea} set={setSea} sfx={sfx} />
+        <PointFields title="Customer" color="#f59e0b" f={cust} set={setCust} sfx={sfx} />
       </div>
       <div className="wa-pchecks wa-pglobal">
         <label><input type="checkbox" checked={dew} onChange={(e) => setDew(e.target.checked)} />Dew point lines</label>
-        {isF && <label><input type="checkbox" checked={enthalpy} onChange={(e) => setEnthalpy(e.target.checked)} />
-          Constant-enthalpy line through each T1</label>}
-        {isF && <label><input type="checkbox" checked={fit} onChange={(e) => setFit(e.target.checked)} />
-          Widen the chart to fit all hours and points</label>}
+        <label><input type="checkbox" checked={enthalpy} onChange={(e) => setEnthalpy(e.target.checked)} />
+          Constant-enthalpy line through each T1</label>
+        <label><input type="checkbox" checked={fit} onChange={(e) => setFit(e.target.checked)} />
+          Widen the chart to fit all hours and points</label>
       </div>
       <p className="wa-pnote">
         T1 is the entering air (dry bulb + coincident wet bulb). T2 is the leaving dry bulb: if it is below
         T1's dew point the path follows the saturation curve, otherwise it is sensible cooling only.
         {designDb != null && <> <button type="button" className="wa-linkbtn" onClick={useDesign}>
           Fill SEA with the {pctLabel} design values ({fmt(designDb)} / {fmt(designMcwb)} {sfx})</button></>}
-        {!isF && <> Enthalpy and axis lines are only on the °F chart.</>}
       </p>
       <button type="button" className="wa-btn-primary wa-pdraw" disabled={loading} onClick={draw}>
         {loading ? "Rendering…" : "Draw chart"}
