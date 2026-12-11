@@ -1,20 +1,16 @@
 """
 guest_config.py — reads email/password pairs from Google Sheet.
-Tab "Weather Guests" (temporary password access; old name "Guests" still
-works), columns A=email,
-B=password. Cached 5 min.
+Tab "Weather Guests": A=email, B=password. Cached 5 min.
 Env vars: GOOGLE_SERVICE_ACCOUNT_JSON, USERS_SHEET_ID
 """
 import json, os, threading, time
 from typing import Optional
 
-from utils.sheet_tabs import SETTINGS_TAB, GUESTS_TAB, a1, resolve_tab
-
 _cache: dict = {"users": None, "ts": 0.0}
 _TTL = 300
 
 _SHEET_ID = os.getenv("USERS_SHEET_ID", "")
-_COLS     = "A:B"   # tab: sheet_tabs.GUESTS_TAB
+_RANGE    = "'Weather Guests'!A:B"
 
 
 def get_password_users() -> dict[str, str]:
@@ -37,10 +33,9 @@ def get_password_users() -> dict[str, str]:
             scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
         )
         svc  = build("sheets", "v4", credentials=creds, cache_discovery=False)
-        tab  = resolve_tab(svc, _SHEET_ID, GUESTS_TAB)
-        rows = [] if tab is None else (
+        rows = (
             svc.spreadsheets().values()
-            .get(spreadsheetId=_SHEET_ID, range=a1(tab, _COLS))
+            .get(spreadsheetId=_SHEET_ID, range=_RANGE)
             .execute()
             .get("values", [])
         )
@@ -56,7 +51,7 @@ def get_password_users() -> dict[str, str]:
 
 
 # ── Settings tab: on/off switches editable in the sheet, no redeploy ──
-# Tab "Weather Settings" (old name "Settings" still works), column A = setting name, column B = value, e.g.
+# Tab "Weather Settings", column A = setting name, column B = value, e.g.
 #   google     | OFF
 #   microsoft  | ON
 #   password   | OFF
@@ -64,7 +59,7 @@ def get_password_users() -> dict[str, str]:
 _settings_cache: dict = {"values": None, "ts": 0.0, "svc": None}
 _settings_lock = threading.Lock()
 _SETTINGS_TTL = 60
-_SETTINGS_COLS = "A:B"   # tab: sheet_tabs.SETTINGS_TAB
+_SETTINGS_RANGE = "'Weather Settings'!A:B"
 
 
 def _read_settings_sheet() -> Optional[dict[str, str]]:
@@ -81,13 +76,9 @@ def _read_settings_sheet() -> Optional[dict[str, str]]:
                 scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
             )
             _settings_cache["svc"] = build("sheets", "v4", credentials=creds, cache_discovery=False)
-        svc = _settings_cache["svc"]
-        tab = resolve_tab(svc, _SHEET_ID, SETTINGS_TAB)
-        if tab is None:
-            return {}
         rows = (
-            svc.spreadsheets().values()
-            .get(spreadsheetId=_SHEET_ID, range=a1(tab, _SETTINGS_COLS))
+            _settings_cache["svc"].spreadsheets().values()
+            .get(spreadsheetId=_SHEET_ID, range=_SETTINGS_RANGE)
             .execute()
             .get("values", [])
         )
