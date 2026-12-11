@@ -223,7 +223,10 @@ _user_tokens: dict[str, int] = {}   # email → cumulative input tokens used
 #  /chat  — AI Q&A with weather analysis context
 # ─────────────────────────────────────────────────────────────────
 
+import logging as _logging
+log = _logging.getLogger("weather_app")
 _CHAT_MODEL = "claude-haiku-5-5"
+_CHAT_FALLBACK_MODEL = "claude-haiku-4-5"
 _chat_client_obj = None
 
 
@@ -282,19 +285,31 @@ def chat_endpoint(request: dict, req: Request = None):
         reply_chunks: list[str] = []
         tokens_used = 0
         try:
-            with _chat_client().messages.stream(
-                model=_CHAT_MODEL,
-                max_tokens=1024,
-                # Fastest first token: no thinking for these short answers
-                thinking={"type": "disabled"},
-                output_config={"effort": "low"},
-                system=system,
-                messages=messages,
-            ) as stream:
-                for text in stream.text_stream:
-                    reply_chunks.append(text)
-                    yield f"data: {json.dumps({'text': text})}\n\n"
-                final = stream.get_final_message()
+            # Try the fast settings first. If the API rejects the request (400),
+            # log its reason and fall back to plainer settings, then to the
+            # model that worked before, so chat never breaks on a settings change.
+            attempts = [
+                (_CHAT_MODEL, {"thinking": {"type": "disabled"}, "output_config": {"effort": "low"}}),
+                (_CHAT_MODEL, {}),
+                (_CHAT_FALLBACK_MODEL, {}),
+            ]
+            final = None
+            for i, (model, extra) in enumerate(attempts):
+                try:
+                    with _chat_client().messages.stream(
+                        model=model, max_tokens=1024, system=system, messages=messages, **extra,
+                    ) as stream:
+                        for text in stream.text_stream:
+                            reply_chunks.append(text)
+                            yield f"data: {json.dumps({'text': text})}\n\n"
+                        final = stream.get_final_message()
+                    if i:
+                        log.warning("chat: succeeded with fallback %d (model=%s, extra=%s)", i, model, list(extra))
+                    break
+                except (anthropic.BadRequestError, anthropic.NotFoundError) as e:
+                    log.error("chat: API rejected attempt %d (model=%s, extra=%s): %s", i, model, list(extra), e)
+                    if reply_chunks or i == len(attempts) - 1:
+                        raise
             tokens_used = final.usage.input_tokens + final.usage.output_tokens
             if final.stop_reason == "refusal":
                 note = "I can't help with that one. Try asking about the weather data or design conditions."
