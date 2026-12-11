@@ -21,8 +21,8 @@ from datetime import datetime
 
 _logger   = logging.getLogger("weather_app")
 _SHEET_ID = os.getenv("USERS_SHEET_ID", "1Vhrsi3ygKEMjanrD6p48MvIoTJNH8dfXXycoAEN1who")
-_TAB      = "new_weather_app"
-_CHAT_TAB = "new_weather_app_chatbot"
+_TAB      = "Weather Log"
+_CHAT_TAB = "Weather Chatbot Log"
 _HEADERS      = ["timestamp", "email", "action", "detail"]
 _CHAT_HEADERS = ["timestamp", "email", "stage", "tokens_used", "question", "answer_preview", "context_brief"]
 _SCOPES   = ["https://www.googleapis.com/auth/spreadsheets"]
@@ -51,7 +51,7 @@ def _ensure_tab(service, tab: str, headers: list[str]):
         ).execute()
         service.spreadsheets().values().update(
             spreadsheetId=_SHEET_ID,
-            range=f"{tab}!A1",
+            range=f"'{tab}'!A1",
             valueInputOption="RAW",
             body={"values": [headers]},
         ).execute()
@@ -67,7 +67,7 @@ def _sheets_append(email: str, action: str, detail: str):
         _ensure_tab(service, _TAB, _HEADERS)
         service.spreadsheets().values().append(
             spreadsheetId=_SHEET_ID,
-            range=f"{_TAB}!A:D",
+            range=f"'{_TAB}'!A:D",
             valueInputOption="RAW",
             insertDataOption="INSERT_ROWS",
             body={"values": [[now, email, action, detail[:300]]]},
@@ -93,7 +93,7 @@ def _sheets_append_chat(
         _ensure_tab(service, _CHAT_TAB, _CHAT_HEADERS)
         service.spreadsheets().values().append(
             spreadsheetId=_SHEET_ID,
-            range=f"{_CHAT_TAB}!A:G",
+            range=f"'{_CHAT_TAB}'!A:G",
             valueInputOption="RAW",
             insertDataOption="INSERT_ROWS",
             body={"values": [[

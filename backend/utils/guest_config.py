@@ -10,7 +10,7 @@ _cache: dict = {"users": None, "ts": 0.0}
 _TTL = 300
 
 _SHEET_ID = os.getenv("USERS_SHEET_ID", "")
-_RANGE    = "Guests!A:B"
+_RANGE    = "'Weather Guests'!A:B"
 
 
 def get_password_users() -> dict[str, str]:
@@ -51,7 +51,7 @@ def get_password_users() -> dict[str, str]:
 
 
 # ── Settings tab: on/off switches editable in the sheet, no redeploy ──
-# Tab "Settings", column A = setting name, column B = value, e.g.
+# Tab "Weather Settings", column A = setting name, column B = value, e.g.
 #   google     | OFF
 #   microsoft  | ON
 #   password   | OFF
@@ -59,7 +59,7 @@ def get_password_users() -> dict[str, str]:
 _settings_cache: dict = {"values": None, "ts": 0.0, "svc": None}
 _settings_lock = threading.Lock()
 _SETTINGS_TTL = 60
-_SETTINGS_RANGE = "Settings!A:B"
+_SETTINGS_RANGE = "'Weather Settings'!A:B"
 
 
 def _read_settings_sheet() -> Optional[dict[str, str]]:

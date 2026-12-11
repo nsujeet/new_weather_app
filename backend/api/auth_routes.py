@@ -80,7 +80,7 @@ def _redirect_uri(request: Request) -> str:
 
 # ── Which login methods are shown/allowed ─────────────────────────
 # Default: Microsoft only. Google and email/password appear only when turned on.
-# 1. Google Sheet "Settings" tab (USERS_SHEET_ID): rows "google",
+# 1. Google Sheet "Weather Settings" tab (USERS_SHEET_ID): rows "google",
 #    "microsoft", "password" with ON/OFF. Changes apply within ~1 minute.
 # 2. Otherwise LOGIN_METHODS env var: comma-separated, e.g. "microsoft,google".
 # 3. Otherwise Microsoft only.
