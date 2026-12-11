@@ -211,8 +211,15 @@ _psychro_executor = _ProcPool(max_workers=1, max_tasks_per_child=1)
 
 # ── per-user chat token budget (resets on server restart) ────────
 # Prevents a single user from running up large API bills.
-_CHAT_TOKEN_LIMIT = int(os.getenv("CHAT_TOKEN_LIMIT", "50000"))  # ~$0.05 at Haiku pricing
-_user_tokens: dict[str, int] = {}   # email → cumulative input tokens used
+# Monthly chat allowance per person (input + output tokens). A number in the
+# token_limit column of the Weather Users tab overrides it for that person.
+_CHAT_TOKEN_LIMIT = int(os.getenv("CHAT_TOKEN_LIMIT", "500000"))
+_user_tokens: dict[str, int] = {}   # "email|YYYY-MM" → tokens used this month (this server run)
+
+
+def _month_key(email: str) -> str:
+    from datetime import datetime, timezone
+    return f"{email}|{datetime.now(timezone.utc):%Y-%m}"
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -259,11 +266,14 @@ def chat_endpoint(request: dict, req: Request = None):
         email = "unknown"
 
     # ── per-user token budget check ───────────────────────────────
-    used = _user_tokens.get(email, 0)
-    if used >= _CHAT_TOKEN_LIMIT:
+    from utils.users_sheet import chat_usage, touch as _touch_user
+    sheet_used, personal_limit = chat_usage(email)
+    used  = max(_user_tokens.get(_month_key(email), 0), sheet_used)
+    limit = personal_limit if personal_limit is not None else _CHAT_TOKEN_LIMIT
+    if used >= limit:
         admin_email = os.getenv("ADMIN_EMAIL", "nsujeet@gmail.com")
         return JSONResponse(
-            {"error": f"You've used your chat quota for this session. Please email {admin_email} to request more access."},
+            {"error": f"You've used your chat allowance for this month. Please email {admin_email} to request more access."},
             status_code=429,
         )
 
@@ -327,7 +337,8 @@ def chat_endpoint(request: dict, req: Request = None):
         # Finish the reply first; budget and logging happen after, off the response path
         yield f"data: {json.dumps({'done': True})}\n\n"
         if tokens_used > 0:
-            _user_tokens[email] = _user_tokens.get(email, 0) + tokens_used
+            _user_tokens[_month_key(email)] = used + tokens_used
+            _touch_user(email, tokens_used=used + tokens_used)
         full_reply = "".join(reply_chunks)
 
         def _log():

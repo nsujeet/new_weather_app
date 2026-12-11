@@ -123,6 +123,11 @@ def _log_login(email: str, name: str, method: str) -> None:
     try:
         from utils.logger import log_event
         log_event(email, "login", f"{name} ({method})" if name else method)
+        try:
+            from utils.users_sheet import touch
+            touch(email, name or "")
+        except Exception:
+            pass
     except Exception:
         pass
 
