@@ -439,12 +439,17 @@ def get_stations(lat: float, lon: float, elevation_m: float = 0.0):
 #  Returns filter options with coverage % so user can pick
 # ─────────────────────────────────────────────────────────────────
 
+def _slim(df: pd.DataFrame) -> pd.DataFrame:
+    from pipeline.download import slim
+    return slim(df)
+
+
 def _get_or_build_merged(stored: dict) -> pd.DataFrame:
     """Build merged DataFrame from compressed year JSONs. Always rebuilds — never cached in stored
     to avoid holding a 100MB raw DF per active fetch token across the full LRU lifespan."""
     from pipeline.download import build_merged
     years_data = {
-        int(yr): pd.read_json(io.StringIO(_ugz(js)))
+        int(yr): _slim(pd.read_json(io.StringIO(_ugz(js))))
         for yr, js in stored["years_data"].items()
     }
     return build_merged(years_data)
@@ -614,7 +619,7 @@ async def _fetch_stream(req: FetchRequest) -> AsyncGenerator[str, None]:
         if key in _years_cache:
             gz = _years_cache[key]                              # compressed bytes
             years_compressed[yr] = gz                          # already done
-            years_data[yr] = pd.read_json(io.StringIO(_ugz(gz)))  # DF for the generator
+            years_data[yr] = _slim(pd.read_json(io.StringIO(_ugz(gz))))  # DF for the generator
 
     total = len(req.years)
     yield _sse("start", {"total": total, "years": req.years})
@@ -1219,7 +1224,7 @@ def download_csv(token: str):
 
     from pipeline.download import build_merged
     years_data = {
-        int(yr): pd.read_json(io.StringIO(_ugz(js)))
+        int(yr): _slim(pd.read_json(io.StringIO(_ugz(js))))
         for yr, js in stored["years_data"].items()
     }
     merged = build_merged(years_data)

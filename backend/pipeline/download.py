@@ -42,6 +42,15 @@ FINAL_COLS = [
     "temperature_Source_Code", "temperature_Source_Station_ID",
 ]
 
+def slim(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep only the columns the app uses. NOAA files have 100+ text columns;
+    holding all of them for many years at once used several GB of memory."""
+    if df is None:
+        return df
+    keep = [c for c in FINAL_COLS if c in df.columns]
+    return df[keep] if len(keep) < len(df.columns) else df
+
+
 # ── Max parallel workers ───────────────────────────────────────
 MAX_WORKERS = int(os.environ.get("NOAA_MAX_WORKERS", "5"))
 
@@ -265,7 +274,7 @@ def fetch_years_incremental(
                 pending.pop(future)
                 result = future.result()
                 if result["df"] is not None:
-                    years_data[result["year"]] = result["df"]
+                    years_data[result["year"]] = slim(result["df"])
                 yield {
                     "year":    result["year"],
                     "status":  result["status"],
@@ -411,7 +420,7 @@ def fetch_year_to_memory(
     """
     result = _fetch_one_year(station, year, years_data, cache_dir)
     if result["df"] is not None:
-        years_data[year] = result["df"]
+        years_data[year] = slim(result["df"])
     return {k: v for k, v in result.items() if k != "df"}
 
 
@@ -460,7 +469,7 @@ def build_merged(
         else sorted(years_data.keys())
     )
     frames = [
-        years_data[yr]
+        slim(years_data[yr])
         for yr in sorted(use_years)
         if yr in years_data
     ]
