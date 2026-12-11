@@ -273,6 +273,8 @@ export default function App() {
 
   const [userEmail, setUserEmail] = useState<string>("");
   const [showLogin, setShowLogin] = useState(false);
+  const [chatOpen, setChatOpen] = useState(() => localStorage.getItem("wa-chat-open") !== "0");
+  const toggleChat = () => setChatOpen(o => { localStorage.setItem("wa-chat-open", o ? "0" : "1"); return !o; });
 
   useEffect(() => {
     // Ask which sign-in buttons to show at the same time as "am I logged in?",
@@ -381,8 +383,13 @@ export default function App() {
 
       {/* Two-panel body */}
       <div className="wa-panels">
-        <div className="wa-chat">
-          <ChatPanel suggestions={getSuggestions(stage, appStore)} />
+        {!chatOpen && (
+          <button className="wa-chat-rail" onClick={toggleChat} title="Show chat" aria-label="Show chat">
+            <span aria-hidden>›</span><span className="wa-chat-rail-label">Chat</span>
+          </button>
+        )}
+        <div className="wa-chat" hidden={!chatOpen}>
+          <ChatPanel suggestions={getSuggestions(stage, appStore)} onCollapse={toggleChat} />
         </div>
 
         <div className="wa-canvas">

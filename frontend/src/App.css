@@ -554,3 +554,20 @@
 .wa-collapse-caret { color: var(--wa-text-muted); width: 12px; }
 .wa-collapse-hint { margin-left: auto; font-size: 12px; }
 .wa-collapse-head[aria-expanded="true"] { margin-bottom: 12px; }
+
+/* Collapsible chat panel */
+.wa-chat[hidden] { display: none !important; }
+.wa-chat-header { display: flex; align-items: center; justify-content: space-between; }
+.wa-chat-collapse {
+  background: none; border: 1px solid var(--wa-border); color: var(--wa-text-dim, #9aa4b2);
+  border-radius: 6px; width: 24px; height: 22px; line-height: 18px; font-size: 15px; cursor: pointer; padding: 0;
+}
+.wa-chat-collapse:hover { color: var(--wa-text, #e6e9ef); border-color: var(--wa-text-dim, #9aa4b2); }
+.wa-chat-rail {
+  width: 28px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding-top: 10px; background: var(--wa-bg); border: none; border-right: 1px solid var(--wa-border);
+  color: var(--wa-text-dim, #9aa4b2); cursor: pointer; font-size: 15px;
+}
+.wa-chat-rail:hover { color: var(--wa-text, #e6e9ef); }
+.wa-chat-rail-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+@media (max-width: 640px) { .wa-chat-rail { display: none; } }

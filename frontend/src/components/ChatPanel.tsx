@@ -30,7 +30,7 @@ function buildContext(store: AppState) {
   };
 }
 
-export default function ChatPanel({ suggestions }: { suggestions: string[] }) {
+export default function ChatPanel({ suggestions, onCollapse }: { suggestions: string[]; onCollapse?: () => void }) {
   const store = useStore();
   const { pendingChatMessage, setPendingChatMessage } = useStore();
   const [msgs, setMsgs]     = useState<Msg[]>([]);
@@ -95,7 +95,7 @@ export default function ChatPanel({ suggestions }: { suggestions: string[] }) {
                 };
                 return copy;
               });
-              bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+              bottomRef.current?.scrollIntoView({ block: "end" });
             }
           } catch { /* ignore */ }
         }
@@ -115,7 +115,12 @@ export default function ChatPanel({ suggestions }: { suggestions: string[] }) {
 
   return (
     <>
-      <div className="wa-chat-header">Ask a question</div>
+      <div className="wa-chat-header">
+        <span>Ask a question</span>
+        {onCollapse && (
+          <button className="wa-chat-collapse" onClick={onCollapse} title="Hide chat" aria-label="Hide chat">‹</button>
+        )}
+      </div>
 
       <div className="wa-messages">
         {msgs.length === 0 && (

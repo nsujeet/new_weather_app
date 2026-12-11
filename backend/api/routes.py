@@ -223,10 +223,22 @@ _user_tokens: dict[str, int] = {}   # email → cumulative input tokens used
 #  /chat  — AI Q&A with weather analysis context
 # ─────────────────────────────────────────────────────────────────
 
+_CHAT_MODEL = "claude-haiku-5-5"
+_chat_client_obj = None
+
+
+def _chat_client():
+    """One SDK client for the process, so connections to the API are reused (no new TLS handshake per message)."""
+    global _chat_client_obj
+    if _chat_client_obj is None:
+        import anthropic
+        _chat_client_obj = anthropic.Anthropic(max_retries=1, timeout=30.0)
+    return _chat_client_obj
+
+
 @router.post("/chat")
 def chat_endpoint(request: dict, req: Request = None):
     import os
-    import requests as _req
 
     api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not api_key:
@@ -266,58 +278,50 @@ def chat_endpoint(request: dict, req: Request = None):
     messages = [*history[-8:], {"role": "user", "content": message}]
 
     def generator():
-        reply_chunks = []
+        import anthropic
+        reply_chunks: list[str] = []
         tokens_used = 0
         try:
-            resp = _req.post(
-                "https://api.anthropic.com/v1/messages",
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
-                json={
-                    "model": "claude-haiku-4-5-20251001",
-                    "max_tokens": 512,
-                    "system": system,
-                    "messages": messages,
-                    "stream": True,
-                },
-                stream=True,
-                timeout=30,
-            )
-            for line in resp.iter_lines():
-                if line and line.startswith(b"data: "):
-                    data = line[6:]
-                    try:
-                        parsed = json.loads(data)
-                        if parsed.get("type") == "content_block_delta":
-                            text = parsed.get("delta", {}).get("text", "")
-                            if text:
-                                reply_chunks.append(text)
-                                yield f"data: {json.dumps({'text': text})}\n\n"
-                        elif parsed.get("type") == "message_delta":
-                            # usage appears in the final message_delta event
-                            usage = parsed.get("usage", {})
-                            tokens_used = usage.get("output_tokens", 0)
-                        elif parsed.get("type") == "message_start":
-                            usage = parsed.get("message", {}).get("usage", {})
-                            tokens_used += usage.get("input_tokens", 0)
-                    except Exception:
-                        pass
+            with _chat_client().messages.stream(
+                model=_CHAT_MODEL,
+                max_tokens=1024,
+                # Fastest first token: no thinking for these short answers
+                thinking={"type": "disabled"},
+                output_config={"effort": "low"},
+                system=system,
+                messages=messages,
+            ) as stream:
+                for text in stream.text_stream:
+                    reply_chunks.append(text)
+                    yield f"data: {json.dumps({'text': text})}\n\n"
+                final = stream.get_final_message()
+            tokens_used = final.usage.input_tokens + final.usage.output_tokens
+            if final.stop_reason == "refusal":
+                note = "I can't help with that one. Try asking about the weather data or design conditions."
+                reply_chunks.append(note)
+                yield f"data: {json.dumps({'text': note})}\n\n"
+        except anthropic.RateLimitError:
+            yield f"data: {json.dumps({'text': 'The assistant is busy right now. Please try again in a moment.'})}\n\n"
+        except anthropic.APIStatusError as e:
+            yield f"data: {json.dumps({'text': f'Assistant error ({e.status_code}). Please try again.'})}\n\n"
+        except anthropic.APIConnectionError:
+            yield f"data: {json.dumps({'text': 'Could not reach the assistant. Please try again.'})}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'text': f'Error: {e}'})}\n\n"
-        finally:
-            # Update per-user token budget
-            if tokens_used > 0:
-                _user_tokens[email] = _user_tokens.get(email, 0) + tokens_used
-            # Log Q&A to stdout + Sheets (chatbot tab)
-            full_reply = "".join(reply_chunks)
+
+        # Finish the reply first; budget and logging happen after, off the response path
+        yield f"data: {json.dumps({'done': True})}\n\n"
+        if tokens_used > 0:
+            _user_tokens[email] = _user_tokens.get(email, 0) + tokens_used
+        full_reply = "".join(reply_chunks)
+
+        def _log():
             try:
                 log_chat(email, stage, tokens_used, message, full_reply, context)
             except Exception:
                 pass
-        yield f"data: {json.dumps({'done': True})}\n\n"
+        import threading
+        threading.Thread(target=_log, daemon=True).start()
 
     return StreamingResponse(
         generator(),
