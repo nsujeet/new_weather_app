@@ -1,19 +1,20 @@
 """
 guest_config.py — reads email/password pairs from Google Sheet.
-Tab "Weather Users" (old name "Guests" still works), columns A=email,
+Tab "Weather Guests" (temporary password access; old name "Guests" still
+works), columns A=email,
 B=password. Cached 5 min.
 Env vars: GOOGLE_SERVICE_ACCOUNT_JSON, USERS_SHEET_ID
 """
 import json, os, threading, time
 from typing import Optional
 
-from utils.sheet_tabs import SETTINGS_TAB, USERS_TAB, a1, resolve_tab
+from utils.sheet_tabs import SETTINGS_TAB, GUESTS_TAB, a1, resolve_tab
 
 _cache: dict = {"users": None, "ts": 0.0}
 _TTL = 300
 
 _SHEET_ID = os.getenv("USERS_SHEET_ID", "")
-_COLS     = "A:B"   # tab: sheet_tabs.USERS_TAB
+_COLS     = "A:B"   # tab: sheet_tabs.GUESTS_TAB
 
 
 def get_password_users() -> dict[str, str]:
@@ -36,7 +37,7 @@ def get_password_users() -> dict[str, str]:
             scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
         )
         svc  = build("sheets", "v4", credentials=creds, cache_discovery=False)
-        tab  = resolve_tab(svc, _SHEET_ID, USERS_TAB)
+        tab  = resolve_tab(svc, _SHEET_ID, GUESTS_TAB)
         rows = [] if tab is None else (
             svc.spreadsheets().values()
             .get(spreadsheetId=_SHEET_ID, range=a1(tab, _COLS))

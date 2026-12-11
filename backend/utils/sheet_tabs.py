@@ -6,7 +6,7 @@ tab this app uses has a "Weather …" name. Older spreadsheets still have the
 original names; those keep working until the tabs are renamed in Sheets:
 
     Weather Settings     <- Settings
-    Weather Users        <- Guests
+    Weather Guests       <- Guests   (temporary password access)
     Weather Log          <- new_weather_app
     Weather Chatbot Log  <- new_weather_app_chatbot
 
@@ -18,7 +18,9 @@ import time
 from typing import Optional
 
 SETTINGS_TAB = ("Weather Settings", "Settings")
-USERS_TAB    = ("Weather Users", "Guests")
+GUESTS_TAB   = ("Weather Guests", "Guests")
+# Not read: "Weather Users" is a different tab and must never be taken as
+# the password list.
 LOG_TAB      = ("Weather Log", "new_weather_app")
 CHAT_LOG_TAB = ("Weather Chatbot Log", "new_weather_app_chatbot")
 
