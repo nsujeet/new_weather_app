@@ -1,16 +1,19 @@
 """
 guest_config.py — reads email/password pairs from Google Sheet.
-Sheet columns: A=email, B=password. Cached 5 min.
-Env vars: GOOGLE_SERVICE_ACCOUNT_JSON, GUEST_CONFIG_SHEET_ID
+Tab "Weather Users" (old name "Guests" still works), columns A=email,
+B=password. Cached 5 min.
+Env vars: GOOGLE_SERVICE_ACCOUNT_JSON, USERS_SHEET_ID
 """
 import json, os, threading, time
 from typing import Optional
+
+from utils.sheet_tabs import SETTINGS_TAB, USERS_TAB, a1, resolve_tab
 
 _cache: dict = {"users": None, "ts": 0.0}
 _TTL = 300
 
 _SHEET_ID = os.getenv("USERS_SHEET_ID", "")
-_RANGE    = "Guests!A:B"
+_COLS     = "A:B"   # tab: sheet_tabs.USERS_TAB
 
 
 def get_password_users() -> dict[str, str]:
@@ -33,9 +36,10 @@ def get_password_users() -> dict[str, str]:
             scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
         )
         svc  = build("sheets", "v4", credentials=creds, cache_discovery=False)
-        rows = (
+        tab  = resolve_tab(svc, _SHEET_ID, USERS_TAB)
+        rows = [] if tab is None else (
             svc.spreadsheets().values()
-            .get(spreadsheetId=_SHEET_ID, range=_RANGE)
+            .get(spreadsheetId=_SHEET_ID, range=a1(tab, _COLS))
             .execute()
             .get("values", [])
         )
@@ -51,7 +55,7 @@ def get_password_users() -> dict[str, str]:
 
 
 # ── Settings tab: on/off switches editable in the sheet, no redeploy ──
-# Tab "Settings", column A = setting name, column B = value, e.g.
+# Tab "Weather Settings" (old name "Settings" still works), column A = setting name, column B = value, e.g.
 #   google     | OFF
 #   microsoft  | ON
 #   password   | OFF
@@ -59,11 +63,11 @@ def get_password_users() -> dict[str, str]:
 _settings_cache: dict = {"values": None, "ts": 0.0, "svc": None}
 _settings_lock = threading.Lock()
 _SETTINGS_TTL = 60
-_SETTINGS_RANGE = "Settings!A:B"
+_SETTINGS_COLS = "A:B"   # tab: sheet_tabs.SETTINGS_TAB
 
 
 def _read_settings_sheet() -> Optional[dict[str, str]]:
-    """Read the Settings tab. None if it can't be read right now."""
+    """Read the Weather Settings tab. None if it can't be read right now."""
     creds_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "")
     if not creds_json or not _SHEET_ID:
         return {}
@@ -76,9 +80,13 @@ def _read_settings_sheet() -> Optional[dict[str, str]]:
                 scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
             )
             _settings_cache["svc"] = build("sheets", "v4", credentials=creds, cache_discovery=False)
+        svc = _settings_cache["svc"]
+        tab = resolve_tab(svc, _SHEET_ID, SETTINGS_TAB)
+        if tab is None:
+            return {}
         rows = (
-            _settings_cache["svc"].spreadsheets().values()
-            .get(spreadsheetId=_SHEET_ID, range=_SETTINGS_RANGE)
+            svc.spreadsheets().values()
+            .get(spreadsheetId=_SHEET_ID, range=a1(tab, _SETTINGS_COLS))
             .execute()
             .get("values", [])
         )
@@ -109,7 +117,7 @@ def refresh_settings_async() -> None:
 
 
 def get_settings() -> dict[str, str]:
-    """Return {name: value} from the Settings tab (lower-case).
+    """Return {name: value} from the Weather Settings tab (lower-case).
 
     Never waits on Google once a value is known: an expired cache is returned
     as is and refreshed in the background, so the login page answers at once
@@ -129,7 +137,7 @@ def get_settings() -> dict[str, str]:
 
 
 def setting_flag(name: str) -> Optional[bool]:
-    """True/False if the Settings tab has an on/off value for `name`, else None."""
+    """True/False if the Weather Settings tab has an on/off value for `name`, else None."""
     v = get_settings().get(name.lower())
     if v in ("on", "true", "yes", "1", "enabled", "show"):
         return True

@@ -10,7 +10,9 @@ Required env vars for Sheets tier:
     USERS_SHEET_ID               — Google Sheet ID
 
 Key events sent to Sheets: login, site_confirmed, station_confirmed, noaa_fetch, stage6_done
-Chat events go to a separate tab: new_weather_app_chatbot
+Key events go to the "Weather Log" tab (old name "new_weather_app" still works).
+Chat events go to "Weather Chatbot Log" (old name "new_weather_app_chatbot").
+If neither name exists, the tab is created with the new name.
 """
 
 import os
@@ -19,10 +21,13 @@ import logging
 import threading
 from datetime import datetime
 
+from utils.sheet_tabs import CHAT_LOG_TAB, LOG_TAB, a1, forget, remember_tab, resolve_tab
+
 _logger   = logging.getLogger("weather_app")
 _SHEET_ID = os.getenv("USERS_SHEET_ID", "1Vhrsi3ygKEMjanrD6p48MvIoTJNH8dfXXycoAEN1who")
-_TAB      = "new_weather_app"
-_CHAT_TAB = "new_weather_app_chatbot"
+_TAB      = LOG_TAB         # ("Weather Log", old "new_weather_app")
+_CHAT_TAB = CHAT_LOG_TAB    # ("Weather Chatbot Log", old "new_weather_app_chatbot")
+_create_lock = threading.Lock()
 _HEADERS      = ["timestamp", "email", "action", "detail"]
 _CHAT_HEADERS = ["timestamp", "email", "stage", "tokens_used", "question", "answer_preview", "context_brief"]
 _SCOPES   = ["https://www.googleapis.com/auth/spreadsheets"]
@@ -40,21 +45,29 @@ def _get_service():
     return build("sheets", "v4", credentials=creds, cache_discovery=False)
 
 
-def _ensure_tab(service, tab: str, headers: list[str]):
-    """Create the worksheet and write headers if it doesn't exist."""
-    meta = service.spreadsheets().get(spreadsheetId=_SHEET_ID).execute()
-    tabs = [s["properties"]["title"] for s in meta.get("sheets", [])]
-    if tab not in tabs:
+def _ensure_tab(service, names: tuple[str, str], headers: list[str]) -> str:
+    """Return the tab to write to: the new name, else the old name. If neither
+    exists (checked again with a fresh tab list), create the new name with headers."""
+    tab = resolve_tab(service, _SHEET_ID, names)
+    if tab:
+        return tab
+    with _create_lock:
+        tab = resolve_tab(service, _SHEET_ID, names, refresh=True)
+        if tab:
+            return tab
+        tab = names[0]
         service.spreadsheets().batchUpdate(
             spreadsheetId=_SHEET_ID,
             body={"requests": [{"addSheet": {"properties": {"title": tab}}}]},
         ).execute()
+        remember_tab(_SHEET_ID, tab)
         service.spreadsheets().values().update(
             spreadsheetId=_SHEET_ID,
-            range=f"{tab}!A1",
+            range=a1(tab, "A1"),
             valueInputOption="RAW",
             body={"values": [headers]},
         ).execute()
+        return tab
 
 
 def _sheets_append(email: str, action: str, detail: str):
@@ -64,15 +77,16 @@ def _sheets_append(email: str, action: str, detail: str):
         if not service:
             return
         now = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
-        _ensure_tab(service, _TAB, _HEADERS)
+        tab = _ensure_tab(service, _TAB, _HEADERS)
         service.spreadsheets().values().append(
             spreadsheetId=_SHEET_ID,
-            range=f"{_TAB}!A:D",
+            range=a1(tab, "A:D"),
             valueInputOption="RAW",
             insertDataOption="INSERT_ROWS",
             body={"values": [[now, email, action, detail[:300]]]},
         ).execute()
     except Exception as exc:
+        forget(_SHEET_ID)       # tab may have been renamed or deleted: re-check next time
         _logger.warning("sheets log failed: %s", exc)
 
 
@@ -90,10 +104,10 @@ def _sheets_append_chat(
         if not service:
             return
         now = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
-        _ensure_tab(service, _CHAT_TAB, _CHAT_HEADERS)
+        tab = _ensure_tab(service, _CHAT_TAB, _CHAT_HEADERS)
         service.spreadsheets().values().append(
             spreadsheetId=_SHEET_ID,
-            range=f"{_CHAT_TAB}!A:G",
+            range=a1(tab, "A:G"),
             valueInputOption="RAW",
             insertDataOption="INSERT_ROWS",
             body={"values": [[
@@ -107,6 +121,7 @@ def _sheets_append_chat(
             ]]},
         ).execute()
     except Exception as exc:
+        forget(_SHEET_ID)       # tab may have been renamed or deleted: re-check next time
         _logger.warning("sheets chat log failed: %s", exc)
 
 

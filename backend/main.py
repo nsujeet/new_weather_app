@@ -35,7 +35,7 @@ app.include_router(auth_router, prefix="/api")
 
 @app.on_event("startup")
 def _warm_login_settings():
-    # Read the Settings sheet in the background so the first visitor's login
+    # Read the Weather Settings tab in the background so the first visitor's login
     # page doesn't wait on Google.
     from utils.guest_config import refresh_settings_async
     refresh_settings_async()
