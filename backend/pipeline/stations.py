@@ -72,6 +72,11 @@ def load_station_list(csv_path: str = DEFAULT_CSV) -> pd.DataFrame:
     # drop missing lat/lon
     df = df.dropna(subset=["LATITUDE", "LONGITUDE"])
 
+    # drop "USP..." entries: historical paper-record stations with no hourly
+    # data in the years the app downloads (they crowded out real stations,
+    # e.g. around Baltimore every result was one of these)
+    df = df[~df["GHCN_ID"].str.startswith("USP")]
+
     # add feet column
     df["elevation_ft"] = (df["ELEVATION"] * 3.28084).round(0)
 
